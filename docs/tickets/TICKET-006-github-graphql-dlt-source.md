@@ -1,0 +1,185 @@
+# Ticket 006 — Build a dlt source for the GitHub GraphQL API
+
+**Status:** in progress · **Owner:** ismail-ougamane · **Date:** 2026-11-27
+
+> As a data engineer, I want a dlt source for issues and pull requests so that
+> the raw data can be loaded.
+
+## Acceptance criteria
+
+Every criterion names the **test** that proves it. There are no screenshots in
+this ticket: a criterion that cannot fail is not a criterion.
+
+| ID | Criterion | Proof (automated) |
+|----|-----------|-------------------|
+| AC-1 | Issues are extracted with comments, reactions, labels and assignees | `ingestion/tests/test_normalize.py` — the `issues` row plus `issues__comments`, `issues__reactions`, `issues__labels`, `issues__assignees` are all non-empty for the issue fixture page |
+| AC-2 | Pull requests are extracted with comments, reactions, labels and assignees | `ingestion/tests/test_normalize.py::test_pull_request_page` — `pull_requests` + the four child tables |
+| AC-3 | Pull requests also carry reviews, merge fields and code-change sizes | `ingestion/tests/test_normalize.py::test_pull_request_page` — `pull_requests__reviews` is populated; `merged`, `merged_at`, `merged_by`, `merge_commit_sha`, `mergeable` present on the row; `additions`, `deletions`, `changed_files` are integers |
+| AC-4 | Nested lists land as child tables linked by `_dlt_parent_id` | `ingestion/tests/test_normalize.py::test_every_child_table_has_parent_id` — asserts `_dlt_parent_id` on **every** child table and that each referenced parent id exists in the parent table |
+| AC-5 | The pipeline loads into the Snowflake raw layer through the existing loader identity | `ingestion/tests/test_pipeline_snowflake.py` (offline: dialect + config) and `ingestion/tests/verify_live.py` (`list_tables` proof); no new Snowflake object created |
+
+## Scope
+
+**In:** `apache/airflow` issues and pull requests, with comments, reactions,
+labels, assignees, reviews, merge fields and code-change sizes, loaded to
+`github_raw` through the `dlt_dev` key pair provisioned by Ticket 005.
+
+**Explicitly out** (decided, so a reviewer does not have to guess):
+
+- commit-level change size (`pull_requests__commits`) — only the aggregate
+  `additions` / `deletions` / `changed_files`;
+- milestones, projects, timelines, issue events, `statusCheckRollup`;
+- discussions, releases, commits as first-class resources;
+- delete-marking / soft deletes — a raw load is a snapshot of what the API
+  returned;
+- Airflow orchestration of the load (a separate ticket; this repo's DAGs live
+  in `orchestration/`).
+
+## Decisions (D1–D10)
+
+### D1 — Ticket number 006, no Airflow in this PR
+
+The last used number is 005 and no ticket doc exists for 006 (checked with
+`git ls-tree main docs/tickets/`). Orchestration is deliberately *not* part of
+this change: the source must be provable with `pytest` before a scheduler is
+allowed to depend on it.
+
+### D2 — The code lives in `ingestion/`, not `dlt/` or `src/`
+
+`dlt/` would shadow the installed package name. `ingestion/` sits next to
+`snowflake/` and `orchestration/`, the layout Ticket 005 established. The root
+`pyproject.toml` keeps its Snowflake tooling and gains only the `dlt`
+dependency.
+
+### D3 — `__typename` decides the shape of one `search` resource
+
+The user's decision was "one box": `search(type: ISSUE)` returns a union of
+`Issue | PullRequest`, and a pull request *is* an issue. A single search
+therefore pages over both, and each node is routed by `__typename`:
+
+- **`issues`** — every issue **and** every pull request gets a root row here
+  (PRs included, so comments/labels/assignees/reactions have one owner);
+- **`pull_requests`** — PR-only fields (`merged`, `merged_at`, `merged_by`,
+  `merge_commit_sha`, `mergeable`, `additions`, `deletions`, `changed_files`,
+  `is_draft`) keyed by the same `number`, plus its `__reviews` child list.
+
+`number` is the natural key in both; it is scoped by repository, and the
+repository is a pipeline parameter, so one dataset holds one repository.
+
+### D4 — Nested lists are annotated, because "child table" is not the default
+
+This is the risk behind AC-4. Nested lists are only normalised into child tables
+linked by `_dlt_parent_id` when the source says so; a list that is not annotated
+can land as a JSON blob instead, and the AC would be violated while the load
+still "succeeds". Every nested list therefore carries an explicit table hint,
+and the AC-4 test asserts `_dlt_parent_id` on **every** child table rather than
+trusting the default.
+
+### D5 — Full history on the first run (`incremental` cursor on `UPDATED_AT`)
+
+The user's decision: *"first full the update"*. The resource is `incremental` on
+`updatedAt` with a cursor, which gives three things at once:
+
+1. **first run** — no cursor, so the whole history is paged;
+2. **re-runs** — only issues/PRs updated since the last run;
+3. **resumability** — dlt's "finished loading / restore from destination" writes
+   each page as it is extracted, so an interrupted run continues instead of
+   restarting.
+
+### D6 — Cost is measured, not guessed
+
+Probed with the `ismail-ougamane` token via `rateLimit.cost`, page size 100,
+`repo:apache/airflow`:
+
+| Query shape (page of 100) | Cost |
+|---|---|
+| `number` + `title` + `totalCount`s | **3 points** |
+| + bodies, comments(30), reviews(20), labels, assignees, reactions | **5 points** |
+
+Volume: **15 537 issues + 56 267 PRs = 72 000 nodes ⇒ ≈ 718 search pages**. At
+5 points/page that is **≈ 3 600 points**, inside the **5 000 points/hour**
+budget — but the binding limit is **30 search requests/minute**, i.e. **≈ 24
+minutes of wall clock** for a full history, plus fan-out requests. Consequences:
+
+- page size is fixed at **100** (the maximum) and pagination is cursor-based;
+- the client throttles on `X-RateLimit-*` / `Retry-After` — a tested component,
+  not a comment;
+- the full run is **resumable** (D5), never a blocking demo step.
+
+### D7 — Fan-out for comments and reviews rather than silent truncation
+
+A nested connection returns at most its `first:` argument with no cursor. The
+page query asks for 30 comments and 20 reviews inline (cost 5/page, measured);
+an item whose `totalCount` exceeds that window gets **one extra detail query**
+paginated to completion. Accepting the truncation was rejected because in a
+full-history load it is silently lossy: the raw layer would claim to be raw
+while missing rows.
+
+Reactions, labels and assignees are the documented exception: high width, low
+value per row, read inline and **capped at the first 100**, with the cap written
+here. An issue with >100 reactions is rare; a review thread with >20 entries is
+not.
+
+### D8 — Two destinations, one code path
+
+`ingestion` is tested offline against a `filesystem` destination (AC-4 needs no
+network), then loaded live into Snowflake with
+`dlt.pipeline(destination="snowflake", dataset_name="github_raw")`. The live
+target reuses Ticket 005 exactly: user `dlt_dev`, key pair
+`~/.snowflake/keys/github_raw/dlt_dev/rsa_key.p8`, `DEFAULT_NAMESPACE`
+`github_raw.public`. **No new Snowflake object** is created — Ticket 005 granted
+`USAGE` on `PUBLIC` only, so the dataset must stay `github_raw`.
+
+### D9 — The token never touches the repository
+
+The source reads `GITHUB_TOKEN` from the environment; the live test falls back
+to the `gh` CLI session (`gh auth token`) for the operator's convenience. No
+token is written to disk, logged or asserted on, per `.gitignore` and
+CONTRIBUTING ("No secrets, ever"). Confirmed scopes: `repo`, `read:org`,
+`workflow`, `gist`.
+
+### D10 — Tests first, and a test that can fail
+
+Each step ends with a **RED → GREEN** pair: the test fails for the intended
+reason, then passes. The AC-4 test is the keystone: it is the only thing between
+"dlt loaded something" and "the nested lists are child tables".
+
+## Repository correction (found while probing)
+
+The ticket text does not name a repository. The repo used throughout the project
+(`README`, `learning/src/tutor/prompts.py`) was written as
+`airflow-apache/airflow`, which **does not exist** — GraphQL answers
+`NOT_FOUND` / "Could not resolve to a Repository". The real slug is
+**`apache/airflow`** (public, 15 537 issues, 56 267 PRs), and that is the default
+`repo_slug` of the source. Recorded here because a wrong slug fails as an opaque
+GraphQL error further down the line.
+
+## Plan (steps)
+
+Each step ends with a demo and a test to review before the next one starts.
+
+| Step | Deliverable | Test |
+|---|---|---|
+| 0 | this document + the row in `docs/tickets/README.md` | every AC and decision present; the index links to the file |
+| 1 | `dlt` dependency, `ingestion/github_graphql/` skeleton, `ingestion/tests/` | import test + `dlt.__version__`, shown RED then GREEN |
+| 2 | the GraphQL query + captured page fixtures | every fixture field is requested; out-of-scope fields are not |
+| 3 | the paginated resource, `__typename` routing, nested hints, throttle, fan-out | `filesystem` load: AC-1/2/3 tables populated, **AC-4 `_dlt_parent_id` on every child table** |
+| 4 | the Snowflake pipeline | offline dialect/config test + scoped live load, `list_tables` proof, Ticket 005 grants unchanged |
+| 5 | `verify_live.py`, full-history run, changelog, README, draft PR | verify exits non-zero when a table is missing, then green; points used reported |
+
+## Changelog
+
+### 2026-11-27
+
+- Branch `feat/ticket-006-github-graphql-dlt-source` created off `main`.
+- **Step 0** — this ticket doc and the `docs/tickets/README.md` row.
+- Recorded the contract agreed with the user: ticket 006, no Airflow, target
+  `apache/airflow`, one `search` root, defaults for fan-out and code layout,
+  full history on first run.
+- Measured the GraphQL cost rather than assuming it (`rateLimit.cost`): 3–5
+  points per 100-node page, 72 000 nodes ≈ 3 600 points, and the real ceiling is
+  **30 search requests/minute**, not the 5 000-points/hour budget.
+- Found that `airflow-apache/airflow` does not exist; the correct slug is
+  `apache/airflow` (see "Repository correction").
+- Carried the unrelated local `.gitignore` line (`learning`) onto this branch so
+  a non-tracked working tree does not block the checkout.
