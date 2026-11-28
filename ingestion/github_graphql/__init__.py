@@ -11,6 +11,8 @@ a token or a network (Step 2 of the ticket).
 
 from __future__ import annotations
 
-__all__ = ["__version__"]
+__all__ = ["DEFAULT_REPO", "github_graphql_source"]
 
 __version__ = "0.1.0"
+
+from github_graphql.source import DEFAULT_REPO, github_graphql_source

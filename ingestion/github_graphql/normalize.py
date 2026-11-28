@@ -1,0 +1,144 @@
+"""Shape a raw GraphQL node into dlt rows (D3, D4).
+
+Two rules, both testable without dlt:
+
+1. **`__typename` routes.** Every node becomes an `issues` row; a
+   `PullRequest` additionally becomes a `pull_requests` row carrying the PR-only
+   fields plus its reviews.
+2. **Child lists are flattened to the parent id**, not left as opaque dicts, so
+   the AC-4 assertion (`_dlt_parent_id` on every child table) is about data we
+   actually produced. Element keys are already relational columns (`login`,
+   `name`, `content`, …), so nothing is nested more than one level.
+
+`bodyText` is preferred over `bodyHTML`: the raw layer should not carry markup
+for analytics, and `bodyText` is the field the fixture proves exists.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+#: Issue-level child tables, in the order the ticket lists them (AC-1).
+ISSUE_CHILD_LISTS = {
+    "comments": "comments",
+    "reactions": "reactions",
+    "labels": "labels",
+    "assignees": "assignees",
+}
+
+#: PR-only child tables (AC-3).
+PULL_REQUEST_CHILD_LISTS = {"reviews": "reviews"}
+
+ISSUE_SCALARS = (
+    "number",
+    "title",
+    "state",
+    "url",
+    "createdAt",
+    "updatedAt",
+    "closedAt",
+    "bodyText",
+)
+
+PULL_REQUEST_SCALARS = (
+    "merged",
+    "mergedAt",
+    "mergeable",
+    "mergeStateStatus",
+    "isDraft",
+    "additions",
+    "deletions",
+    "changedFiles",
+)
+
+
+def _author(node: dict[str, Any]) -> str | None:
+    author = node.get("author") or {}
+    return author.get("login")
+
+
+def _merged_by(node: dict[str, Any]) -> str | None:
+    merged_by = node.get("mergedBy") or {}
+    return merged_by.get("login")
+
+
+def _merge_commit(node: dict[str, Any]) -> str | None:
+    commit = node.get("mergeCommit") or {}
+    return commit.get("oid")
+
+
+def _children(
+    node: dict[str, Any], lists: dict[str, str]
+) -> dict[str, list[dict[str, Any]]]:
+    """Copy the *connection's nodes* verbatim; dlt normalises them into child tables.
+
+    The API returns a GraphQL connection (`{totalCount, pageInfo, nodes}`), not a
+    list. Passing the connection through would make dlt iterate its keys and
+    produce a child table whose only column is `value` filled with the strings
+    `totalCount`/`nodes` — which is exactly what the first probe of this step
+    produced. The list is `nodes`; the counts live on the parent row instead.
+    """
+    children: dict[str, list[dict[str, Any]]] = {}
+    for source, table in lists.items():
+        connection = node.get(source) or {}
+        children[table] = list(connection.get("nodes") or [])
+    return children
+
+
+def _connection_total(node: dict[str, Any], name: str) -> int | None:
+    connection = node.get(name) or {}
+    total = connection.get("totalCount")
+    return int(total) if total is not None else None
+
+
+def issue_row(node: dict[str, Any]) -> dict[str, Any]:
+    """One row for the `issues` table — for an `Issue` *and* for a `PullRequest`."""
+    row: dict[str, Any] = {
+        "number": node["number"],
+        "node_type": node.get("__typename"),
+    }
+    row.update({field: node.get(field) for field in ISSUE_SCALARS if field != "number"})
+    row["author_login"] = _author(node)
+    # D7: the API's own totals sit next to the loaded rows, so a consumer can
+    # tell "3 labels" from "3 labels of 11" without querying GitHub again.
+    for name in ISSUE_CHILD_LISTS:
+        row[f"{name}_total_count"] = _connection_total(node, name)
+    row["comments_has_more"] = bool(
+        ((node.get("comments") or {}).get("pageInfo") or {}).get("hasNextPage")
+    )
+    row.update(_children(node, ISSUE_CHILD_LISTS))
+    return row
+
+
+def pull_request_row(node: dict[str, Any]) -> dict[str, Any] | None:
+    """A row for `pull_requests`, or None when the node is a plain issue."""
+    if node.get("__typename") != "PullRequest":
+        return None
+    row: dict[str, Any] = {"number": node["number"]}
+    row["author_login"] = _author(node)
+    row.update({field: node.get(field) for field in PULL_REQUEST_SCALARS})
+    row["merged_by_login"] = _merged_by(node)
+    row["merge_commit_sha"] = _merge_commit(node)
+    row["reviews_total_count"] = _connection_total(node, "reviews")
+    row["reviews_has_more"] = bool(
+        ((node.get("reviews") or {}).get("pageInfo") or {}).get("hasNextPage")
+    )
+    row.update(_children(node, PULL_REQUEST_CHILD_LISTS))
+    return row
+
+
+def split_page(
+    payload: dict[str, Any],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Split one search page into (issue rows, pull-request rows)."""
+    nodes = (((payload.get("data") or {}).get("search")) or {}).get("nodes") or []
+    issues: list[dict[str, Any]] = []
+    pull_requests: list[dict[str, Any]] = []
+    for node in nodes:
+        if not node or "number" not in node:
+            continue
+        issues.append(issue_row(node))
+        pr_row = pull_request_row(node)
+        if pr_row is not None:
+            pull_requests.append(pr_row)
+    return issues, pull_requests

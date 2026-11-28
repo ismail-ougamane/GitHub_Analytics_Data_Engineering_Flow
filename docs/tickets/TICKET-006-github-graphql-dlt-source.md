@@ -238,3 +238,45 @@ Each step ends with a demo and a test to review before the next one starts.
 - Final: **51 ingestion tests + 14 Snowflake = 65 passed**; ruff clean;
   `refresh_fixtures.py` re-runs and reproduces the fixtures exactly apart from
   `rateLimit` (asserted by a test).
+
+### 2026-11-28 — Step 3: the source and the AC-4 proof
+
+- New modules: `client.py` (token from the environment, 30/minute throttle,
+  `Retry-After` handling, cursor paging), `normalize.py` (`__typename` routing,
+  child lists, connection totals), `source.py` (`@dlt.source` with `issues` and
+  `pull_requests` resources, `incremental` on `updatedAt`, injectable client and
+  `state_section`), plus `ingestion/tests/fake_client.py` (cursor-addressed
+  replay of the two fixtures, inheriting the real `search_pages`).
+- `ingestion/tests/test_source.py` — 29 checks covering **AC-1…AC-4**, D5 and D7.
+- **Proven load** (real pipeline, `filesystem` destination, fixture replay):
+
+  | table | rows | `_dlt_parent_id` |
+  |---|---|---|
+  | `issues` | 2 | — (parent) |
+  | `issues__comments` | 39 | yes |
+  | `issues__labels` | 7 | yes |
+  | `issues__reactions` | 159 | yes |
+  | `pull_requests` | 1 | — (parent) |
+  | `pull_requests__reviews` | 15 | yes |
+
+- **Four bugs found by this step's own tests, each fixed:**
+  1. `normalize._children` passed the *connection object* to dlt, so child tables
+     became one `value` column holding the strings `totalCount`/`nodes`. Fixed to
+     pass `nodes`; a test now asserts a child row can never be a connection key.
+  2. The fake replayed pages by *call index*, so the first resource drained it and
+     `pull_requests` silently vanished. Rewritten to address pages by cursor.
+  3. The fake **duplicated** `search_pages`, so a "paging disabled" regression in
+     the real client passed the suite. The fake now inherits the real loop.
+  4. A `... or True` made the "expected tables exist" test unable to fail; it now
+     asserts a concrete set, and states the `issues__assignees` gap explicitly.
+- **Three recorded RED proofs** (each 7 failing tests): connection-passthrough,
+  `__typename` routing disabled, paging disabled.
+- **Documented gap:** dlt creates a child table only when the list is present, so
+  `issues__assignees` does not exist for these fixtures (both items genuinely have
+  zero assignees). The test asserts that absence *and* fails if an assignee ever
+  appends without the ticket being updated.
+- **Known sharp edge:** dlt restores incremental state between runs in one
+  process, so a second in-process iteration can appear to lose rows. Tests assert
+  on a load, and `state_section` is a source parameter so a second repository (or
+  a test) need not inherit the first one's cursor.
+- Final: **80 ingestion tests + 14 Snowflake = 94 passed**; ruff clean.
