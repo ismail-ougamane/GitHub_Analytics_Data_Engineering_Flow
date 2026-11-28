@@ -320,3 +320,20 @@ Each step ends with a demo and a test to review before the next one starts.
      objects whose name contains `GITHUB_GRAPHQL` (checked live: 22 grants,
      **0 foreign ownership**).
 - Final: **90 ingestion tests + 14 Snowflake = 104 passed**; ruff clean.
+
+### 2026-11-28 — the redundant schema grant, removed
+
+- `GRANT USAGE ON SCHEMA github_raw.github_graphql TO ROLE data_engineer` was run
+  by hand against the live account. It was **not needed**: `data_engineer`
+  created that schema, so it owns it, and an owner already has implicit `USAGE`.
+  `verify_live.py` flagged it immediately (`USAGE SCHEMA` appeared twice,
+  `13/14`), which is the check doing its job.
+- The grant was **reverted** (`REVOKE … FROM ROLE data_engineer`; the grantor was
+  `DATA_ENGINEER` itself, so no admin was required), and the load was re-run
+  **after** the revoke: `state: loaded`. Ownership alone is sufficient for both DDL
+  and DML — now demonstrated, not assumed.
+- `verify_live.py` is **14/14** again, with the grant set back to Ticket 005's
+  four privileges (`CREATE SCHEMA`, `USAGE` on database/schema/warehouse) and
+  **0 foreign ownership**. Do not re-add the schema grant; if a future failure
+  suggests one is missing, check ownership first (`SHOW GRANTS TO ROLE
+  data_engineer` should show `OWNERSHIP … GITHUB_RAW.GITHUB_GRAPHQL`).
