@@ -321,6 +321,40 @@ Each step ends with a demo and a test to review before the next one starts.
      **0 foreign ownership**).
 - Final: **90 ingestion tests + 14 Snowflake = 104 passed**; ruff clean.
 
+### 2026-11-28 — Step 5: live probes found the search cap; D3 and D5 rewritten
+
+**The probe that changed the design.** Before committing to a 25-minute run I
+measured the API instead of trusting the plan:
+
+| Probe | Result |
+|---|---|
+| `repo:apache/airflow is:issue` | 15 539, **every node `Issue`** — no pull requests |
+| `repo:apache/airflow sort:updated-asc`, first 100 | **100 % `Issue`** (issues sort ahead of PRs) |
+| `search` paginated past page 10 | **`hasNextPage: false` at 1 000 results**, `issueCount` says 71 822 |
+| `repository.pullRequests` paginated | `totalCount 56 349`, `hasNextPage: true` at page 12 |
+
+Consequences, all of them corrections to earlier decisions:
+
+- **D3 rewritten: `search` is gone; the source pages two connections.**
+  `repository.issues` (15 559, includes PRs as `Issue` nodes) and
+  `repository.pullRequests` (56 349, carries the AC-3 fields). Every field the
+  tickets need was verified present on both.
+- **D5 was unachievable as written.** "First run pages the whole history" is
+  impossible through `search`: only 1 000 of 71 822 items are reachable, so dlt
+  would have reported a clean `loaded` over a 1 000-item prefix while
+  `issueCount` disagreed. That is exactly the silent truncation D7 rejects.
+- PR detection no longer uses `__typename` (the issues connection labels PRs as
+  `Issue`); it uses *which query produced the node*.
+- A live `502 Bad Gateway` during the first smoke run forced 5xx retry with
+  exponential backoff (403/429 already retried); a 401 is still not retried.
+- The live `KeyError: 'pull_requests'` proved the API's camelCase
+  (`repository.pullRequests`) differs from our snake_case resource name; the
+  mapping is now explicit and tested. 93 offline tests were green when that
+  failed, because they read the same key the code wrote.
+- New `ingestion/run.py` (resumable, `--max-pages` for bounded runs) and
+  `ingestion/run_full.sh` (detached launch, logs to `/tmp/full_run.log`).
+- Offline suite: **93 tests**.
+
 ### 2026-11-28 — the redundant schema grant, removed
 
 - `GRANT USAGE ON SCHEMA github_raw.github_graphql TO ROLE data_engineer` was run

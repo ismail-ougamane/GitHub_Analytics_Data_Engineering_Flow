@@ -9,6 +9,7 @@ returns raw pages; `source.py` routes and annotates them.
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import subprocess
@@ -30,10 +31,45 @@ class RateLimitExhausted(RuntimeError):
     """Raised when the client is told to stop rather than back off."""
 
 
-class GraphQLClient(Protocol):
-    """The one method the source needs, so a fake client is trivial to write."""
+#: Which query backs each connection kind, and the camelCase field name GitHub
+#: actually returns. Using the snake_case kind as a dict key was a real bug: the
+#: response has `repository.pullRequests`, so `[kind]` raised `KeyError:
+#: 'pull_requests'` even though the query was right.
+_QUERIES = {
+    "issues": queries.ISSUES_QUERY,
+    "pull_requests": queries.PULL_REQUESTS_QUERY,
+}
+_CONNECTION_FIELD = {"issues": "issues", "pull_requests": "pullRequests"}
 
-    def search_page(self, expression: str, after: str | None) -> dict[str, Any]: ...
+
+def connection_of(payload: dict[str, Any], kind: str) -> dict[str, Any]:
+    """The connection object inside a response, so callers never index blindly."""
+    field = _CONNECTION_FIELD.get(kind, kind)
+    return (((payload.get("data") or {}).get("repository")) or {}).get(field) or {}
+
+
+def empty_page(kind: str) -> dict[str, Any]:
+    """A valid end-of-results page for `kind`, in the API's own naming."""
+    field = _CONNECTION_FIELD.get(kind, kind)
+    return {
+        "data": {
+            "repository": {field: {"nodes": [], "pageInfo": {"hasNextPage": False}}}
+        }
+    }
+
+
+class GraphQLClient(Protocol):
+    """The one method the source needs, so a fake client is trivial to write.
+
+    `kind` is `"issues"` or `"pull_requests"`: the two repository connections.
+    One method instead of two keeps the fake (and the throttle) single-pathed.
+    """
+
+    def connection_page(
+        self, kind: str, repo_slug: str, after: str | None
+    ) -> dict[str, Any]: ...
+
+    def pages(self, kind: str, repo_slug: str) -> Iterator[dict[str, Any]]: ...
 
     @property
     def calls(self) -> list[tuple[str, str | None]]: ...
@@ -53,7 +89,9 @@ class GitHubGraphQLClient:
     token: str
     url: str = GITHUB_GRAPHQL_URL
     min_interval: float = MIN_SECONDS_BETWEEN_SEARCHES
-    max_retries: int = 3
+    #: A 25-minute run across ~720 pages will meet transient 5xx; 3 attempts at
+    #: 2/4/8s was too thin (a live run died on page 3 of pullRequests).
+    max_retries: int = 8
     sleep: Any = time.sleep
     #: Points and time spent, for the ticket's cost reporting.
     points_used: int = 0
@@ -100,48 +138,80 @@ class GitHubGraphQLClient:
         with urllib.request.urlopen(body, timeout=60) as response:
             return _decode(response.read())
 
-    def search_page(self, expression: str, after: str | None) -> dict[str, Any]:
-        variables = {"q": expression}
+    def connection_page(
+        self, kind: str, repo_slug: str, after: str | None
+    ) -> dict[str, Any]:
+        """One page of a repository connection (`issues` or `pull_requests`).
+
+        `search` was abandoned here: it stops at **1 000 results** while reporting
+        tens of thousands, so a "full history" through it is a silent lie
+        (measured 2026-11-28). Connections page without that cap.
+        """
+        if kind not in _QUERIES:
+            raise ValueError(
+                f"unknown connection {kind!r}; expected {sorted(_QUERIES)}"
+            )
+        owner, name = queries.split_slug(repo_slug)
+        variables: dict[str, Any] = {"owner": owner, "name": name}
         if after:
             variables["after"] = after
         last_error: Exception | None = None
         for attempt in range(self.max_retries):
             self._wait()
             try:
-                payload = self._post(queries.SEARCH_QUERY, variables)
-                self.calls.append((expression, after))
+                payload = self._post(_QUERIES[kind], variables)
+                self.calls.append((f"{kind}:{repo_slug}", after))
                 rate = (payload.get("data") or {}).get("rateLimit") or {}
                 self.points_used += int(rate.get("cost") or 0)
                 return payload
-            except urllib.error.HTTPError as exc:  # 403 / 429 secondary limits
+            except urllib.error.HTTPError as exc:  # 403 / 429 limits, 5xx transient
                 last_error = exc
-                retry_after = float(exc.headers.get("Retry-After") or 60)
-                if exc.code not in (403, 429) or attempt == self.max_retries - 1:
+                # Transient server errors are expected on a long run: GitHub
+                # answered 502 Bad Gateway mid-load on 2026-11-28, and the same
+                # request succeeded seconds later. Both classes are retried.
+                retryable = exc.code in (403, 429) or 500 <= exc.code < 600
+                if not retryable or attempt == self.max_retries - 1:
                     break
+                retry_after = float(
+                    (exc.headers or {}).get("Retry-After")
+                    or min(2 ** (attempt + 1), 60)
+                )
                 self.sleep(retry_after)
                 self.seconds_slept += retry_after
+            except (
+                http.client.IncompleteRead,
+                urllib.error.URLError,
+                TimeoutError,
+            ) as exc:
+                # A truncated body or dropped connection is not an HTTP status at
+                # all — `IncompleteRead` ended a live run at ~page 15. These are
+                # the most transient failures there are, so retry them too.
+                last_error = exc
+                if attempt == self.max_retries - 1:
+                    break
+                backoff = min(2 ** (attempt + 1), 60)
+                self.sleep(backoff)
+                self.seconds_slept += backoff
             finally:
                 self._last_call_at = time.monotonic()
         raise RateLimitExhausted(
-            f"search failed after {self.max_retries} attempts: {last_error}"
+            f"{kind} failed after {self.max_retries} attempts: {last_error}"
         )
 
     # ------------------------------------------------------------------ #
-    def search_pages(self, expression: str) -> Iterator[dict[str, Any]]:
-        """Every page of one search expression, following `endCursor` (D6).
+    def pages(self, kind: str, repo_slug: str) -> Iterator[dict[str, Any]]:
+        """Every page of one connection, following `endCursor` (D5, D6).
 
-        Each call starts a fresh cursor, so two resources can page the same
-        expression independently. They cannot share one iterator: whichever
-        resource is iterated first would drain it, which is exactly how the
-        first version of this source lost the whole `pull_requests` table.
+        Each call starts a fresh cursor, so the two resources page independently.
+        They cannot share one iterator: whichever resource is iterated first would
+        drain it, which is exactly how the first version of this source lost the
+        whole `pull_requests` table.
         """
         after: str | None = None
         while True:
-            payload = self.search_page(expression, after)
+            payload = self.connection_page(kind, repo_slug, after)
             yield payload
-            page_info = (((payload.get("data") or {}).get("search")) or {}).get(
-                "pageInfo"
-            ) or {}
+            page_info = connection_of(payload, kind).get("pageInfo") or {}
             if not page_info.get("hasNextPage"):
                 return
             after = page_info.get("endCursor")

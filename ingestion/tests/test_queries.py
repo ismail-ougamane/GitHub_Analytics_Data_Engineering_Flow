@@ -215,10 +215,21 @@ def test_the_cap_is_a_known_truncation_not_a_silent_one() -> None:
 # the search expression and the fan-out query
 # --------------------------------------------------------------------------- #
 def test_the_search_expression_targets_one_repo_and_both_kinds() -> None:
+    """D3 needs ONE search that returns issues *and* pull requests.
+
+    Measured live (2026-11-28): `repo:apache/airflow is:issue` -> 15 539 results,
+    all `Issue`; `repo:apache/airflow` -> 71 822, issues and PRs. So a type
+    qualifier is not a filter on formatting — it silently removes every pull
+    request, and `pull_requests` would load empty while `issues` looked fine.
+    """
     expr = queries.search_expression("apache/airflow")
     assert "repo:apache/airflow" in expr
-    assert "is:issue" in expr, "is:issue returns issues AND pull requests"
     assert "sort:updated-asc" in expr, "D5: the cursor walk must follow updatedAt"
+    for qualifier in ("is:issue", "type:issue", "is:pr", "type:pr"):
+        assert qualifier not in expr, (
+            f"`{qualifier}` makes the search single-typed and drops the other half "
+            "of the union; both resources page over this one expression"
+        )
 
 
 def test_the_fan_out_query_targets_a_single_item() -> None:

@@ -318,7 +318,7 @@ def test_d7_totals_are_recorded_for_every_child_list(loaded) -> None:
 def test_the_source_walks_every_page_of_the_cursor() -> None:
     """Two fixtures = two pages; both must be visited, in order."""
     client = FakeGraphQLClient()
-    pages = list(client.search_pages(queries.search_expression("apache/airflow")))
+    pages = list(client.pages("issues", "apache/airflow"))
     assert len(pages) == 2
     assert [after for _, after in client.calls] == [None, "cursor-0"]
 
@@ -326,18 +326,26 @@ def test_the_source_walks_every_page_of_the_cursor() -> None:
 def test_both_resources_page_independently() -> None:
     """The bug behind the missing `pull_requests` table: a shared, drained cursor."""
     client = FakeGraphQLClient()
-    expression = queries.search_expression("apache/airflow")
     first = [
-        p["data"]["search"]["nodes"][0]["number"]
-        for p in client.search_pages(expression)
+        p["data"]["repository"]["issues"]["nodes"][0]["number"]
+        for p in client.pages("issues", "apache/airflow")
     ]
     second = [
-        p["data"]["search"]["nodes"][0]["number"]
-        for p in client.search_pages(expression)
+        p["data"]["repository"]["issues"]["nodes"][0]["number"]
+        for p in client.pages("issues", "apache/airflow")
     ]
     assert first == second, (
         "the second pass saw a different result — cursor state leaked"
     )
+
+
+def test_each_kind_pages_its_own_connection() -> None:
+    """D3: issues and pull requests are two connections, not one search."""
+    client = FakeGraphQLClient()
+    list(client.pages("issues", "apache/airflow"))
+    list(client.pages("pull_requests", "apache/airflow"))
+    kinds = [call[0].split(":")[0] for call in client.calls]
+    assert kinds == ["issues", "issues", "pull_requests", "pull_requests"], kinds
 
 
 def test_the_loaded_rows_are_exactly_the_nodes_on_the_pages(loaded) -> None:
@@ -361,7 +369,7 @@ def test_the_loaded_rows_are_exactly_the_nodes_on_the_pages(loaded) -> None:
 
 def test_the_client_records_points_from_the_response() -> None:
     client = FakeGraphQLClient()
-    list(client.search_pages(queries.search_expression("apache/airflow")))
+    list(client.pages("issues", "apache/airflow"))
     assert client.points_used == 2, "each captured page cost 1 point"
 
 
@@ -372,15 +380,20 @@ def test_the_throttle_spaces_calls_without_sleeping_in_tests() -> None:
     assert MIN_SECONDS_BETWEEN_SEARCHES == pytest.approx(2.0)
     sleeps: list[float] = []
     client = GitHubGraphQLClient(token="x", min_interval=2.0, sleep=sleeps.append)
-    calls = iter([{"data": {"search": {"pageInfo": {"hasNextPage": False}}}}] * 2)
+    empty = {
+        "data": {
+            "repository": {"issues": {"nodes": [], "pageInfo": {"hasNextPage": False}}}
+        }
+    }
+    calls = iter([empty, empty])
 
     def fake_post(query, variables):
         return next(calls)
 
     client._post = fake_post  # type: ignore[method-assign]
     client._last_call_at = 0.0
-    client.search_page("q", None)
-    client.search_page("q", None)
+    client.connection_page("issues", "apache/airflow", None)
+    client.connection_page("issues", "apache/airflow", None)
     assert sleeps, "the second call was not throttled"
 
 
@@ -388,6 +401,85 @@ def test_the_client_reads_the_token_from_the_environment(monkeypatch) -> None:
     monkeypatch.setenv("GITHUB_TOKEN", "not-a-real-token")
     client = GitHubGraphQLClient.from_environment()
     assert client.token == "not-a-real-token"
+
+
+def test_a_truncated_response_is_retried() -> None:
+    """`IncompleteRead` ended a live run at ~page 15 (2026-11-28).
+
+    It is not an HTTP status at all, so it needs its own except-clause; without
+    this, a multi-hour run dies because one response lost 145 KB in transit.
+    """
+    import http.client
+
+    sleeps: list[float] = []
+    client = GitHubGraphQLClient(token="x", min_interval=0.0, sleep=sleeps.append)
+    attempts = {"n": 0}
+
+    def flaky_post(query, variables):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise http.client.IncompleteRead(b"partial", 145091)
+        return {
+            "data": {
+                "repository": {
+                    "issues": {"nodes": [], "pageInfo": {"hasNextPage": False}}
+                }
+            }
+        }
+
+    client._post = flaky_post  # type: ignore[method-assign]
+    client.connection_page("issues", "apache/airflow", None)
+    assert attempts["n"] == 2, "the truncated read must be retried once"
+    assert sleeps, "the retry must back off"
+
+
+def test_a_transient_5xx_is_retried() -> None:
+    """GitHub answered 502 mid-load on 2026-11-28; the same call then succeeded.
+
+    A long run must survive that, so a 5xx is retried (with backoff) rather than
+    aborting the extract.
+    """
+    import urllib.error
+
+    sleeps: list[float] = []
+    client = GitHubGraphQLClient(token="x", min_interval=0.0, sleep=sleeps.append)
+    attempts = {"n": 0}
+
+    def flaky_post(query, variables):
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise urllib.error.HTTPError("u", 502, "Bad Gateway", None, None)  # type: ignore[arg-type]
+        return {
+            "data": {
+                "repository": {
+                    "issues": {"nodes": [], "pageInfo": {"hasNextPage": False}}
+                }
+            }
+        }
+
+    client._post = flaky_post  # type: ignore[method-assign]
+    client.connection_page("issues", "apache/airflow", None)
+    assert attempts["n"] == 2, "the 502 should have been retried once"
+    assert sleeps, "the retry should back off"
+
+
+def test_a_client_error_is_not_retried() -> None:
+    """A 400/401 will never succeed; retrying it just hides the real problem."""
+    import urllib.error
+
+    from github_graphql.client import RateLimitExhausted
+
+    client = GitHubGraphQLClient(token="x", min_interval=0.0, sleep=lambda _s: None)
+    calls = {"n": 0}
+
+    def failing_post(query, variables):
+        calls["n"] += 1
+        raise urllib.error.HTTPError("u", 401, "Unauthorized", None, None)  # type: ignore[arg-type]
+
+    client._post = failing_post  # type: ignore[method-assign]
+    with pytest.raises(RateLimitExhausted):
+        client.connection_page("issues", "apache/airflow", None)
+    assert calls["n"] == 1, "a 401 must not be retried"
 
 
 def test_the_client_refuses_to_invent_a_token(monkeypatch) -> None:
@@ -404,6 +496,26 @@ def test_the_client_refuses_to_invent_a_token(monkeypatch) -> None:
         GitHubGraphQLClient.from_environment()
 
 
+def test_the_connection_field_names_match_the_api() -> None:
+    """GitHub returns `repository.pullRequests`, not `pull_requests`.
+
+    The snake_case kind is our name for the resource; the API's camelCase is the
+    response key. Confusing them produced a live `KeyError: 'pull_requests'`
+    after 93 offline tests were green, because the tests read whatever key the
+    code wrote. This pins the mapping itself.
+    """
+    from github_graphql.client import _CONNECTION_FIELD, connection_of, empty_page
+
+    assert _CONNECTION_FIELD == {"issues": "issues", "pull_requests": "pullRequests"}
+    payload = {
+        "data": {"repository": {"pullRequests": {"nodes": [1], "totalCount": 1}}}
+    }
+    assert connection_of(payload, "pull_requests")["totalCount"] == 1
+    assert (
+        empty_page("pull_requests")["data"]["repository"]["pullRequests"]["nodes"] == []
+    )
+
+
 def test_the_source_refuses_a_page_that_carries_errors() -> None:
     """A GraphQL 'partial success' must not become a silent row loss.
 
@@ -413,7 +525,7 @@ def test_the_source_refuses_a_page_that_carries_errors() -> None:
     from dlt.extract.exceptions import ResourceExtractionError
 
     class ErroringClient(FakeGraphQLClient):
-        def search_page(self, expression, after):
+        def connection_page(self, kind, repo_slug, after):
             return {"errors": [{"message": "boom"}], "data": None}
 
     source = github_graphql_source(

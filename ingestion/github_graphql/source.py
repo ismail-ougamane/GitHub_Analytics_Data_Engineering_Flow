@@ -22,30 +22,32 @@ from typing import Any
 
 import dlt
 
-from github_graphql import normalize, queries
+from github_graphql import normalize
 from github_graphql.client import GitHubGraphQLClient, GraphQLClient
 
 DEFAULT_REPO = "apache/airflow"
 
 
-def _pages(client: GraphQLClient, repo_slug: str) -> Iterator[dict[str, Any]]:
-    for payload in client.search_pages(queries.search_expression(repo_slug)):
+def _pages(
+    client: GraphQLClient, kind: str, repo_slug: str
+) -> Iterator[dict[str, Any]]:
+    for payload in client.pages(kind, repo_slug):
         if payload.get("errors"):
             raise RuntimeError(f"GitHub GraphQL returned errors: {payload['errors']}")
         yield payload
 
 
 def _issue_rows(client: GraphQLClient, repo_slug: str) -> Iterator[dict[str, Any]]:
-    for payload in _pages(client, repo_slug):
-        issues, _ = normalize.split_page(payload)
+    for payload in _pages(client, "issues", repo_slug):
+        issues, _ = normalize.split_page(payload, "issues")
         yield from issues
 
 
 def _pull_request_rows(
     client: GraphQLClient, repo_slug: str
 ) -> Iterator[dict[str, Any]]:
-    for payload in _pages(client, repo_slug):
-        _, pull_requests = normalize.split_page(payload)
+    for payload in _pages(client, "pull_requests", repo_slug):
+        _, pull_requests = normalize.split_page(payload, "pull_requests")
         yield from pull_requests
 
 

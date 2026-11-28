@@ -111,8 +111,14 @@ def issue_row(node: dict[str, Any]) -> dict[str, Any]:
 
 
 def pull_request_row(node: dict[str, Any]) -> dict[str, Any] | None:
-    """A row for `pull_requests`, or None when the node is a plain issue."""
-    if node.get("__typename") != "PullRequest":
+    """A row for `pull_requests`.
+
+    No longer keyed on `__typename`: the `issues` connection returns pull requests
+    as `Issue` nodes, so the discriminator moved to *which query produced the
+    node* (see `split_page`). A node without the PR-only fields is still rejected,
+    which keeps the function honest when called directly.
+    """
+    if "additions" not in node and "merged" not in node:
         return None
     row: dict[str, Any] = {"number": node["number"]}
     row["author_login"] = _author(node)
@@ -129,16 +135,38 @@ def pull_request_row(node: dict[str, Any]) -> dict[str, Any] | None:
 
 def split_page(
     payload: dict[str, Any],
+    kind: str = "issues",
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Split one search page into (issue rows, pull-request rows)."""
-    nodes = (((payload.get("data") or {}).get("search")) or {}).get("nodes") or []
+    """Split one connection page into (issue rows, pull-request rows).
+
+    `kind` selects the connection: `issues` carries issues *and* pull requests (as
+    `Issue` nodes — which is why PR detection can no longer rely on `__typename`),
+    `pull_requests` carries PR nodes with the AC-3 fields.
+
+    A PR seen through the `issues` connection yields only an `issues` row: the PR
+    row comes from the `pull_requests` connection, where `additions`, `merged` and
+    `reviews` actually exist.
+    """
+    nodes = (connection_of(payload, kind).get("nodes")) or []
     issues: list[dict[str, Any]] = []
     pull_requests: list[dict[str, Any]] = []
     for node in nodes:
         if not node or "number" not in node:
             continue
         issues.append(issue_row(node))
-        pr_row = pull_request_row(node)
-        if pr_row is not None:
-            pull_requests.append(pr_row)
+        if kind == "pull_requests":
+            pr_row = pull_request_row(node)
+            if pr_row is not None:
+                pull_requests.append(pr_row)
     return issues, pull_requests
+
+
+def connection_of(payload: dict[str, Any], kind: str) -> dict[str, Any]:
+    """The connection object inside a response.
+
+    Delegates to the client's mapping: GitHub returns `repository.pullRequests`,
+    and a snake_case lookup here produced a `KeyError` in production.
+    """
+    from github_graphql.client import connection_of as client_connection_of
+
+    return client_connection_of(payload, kind)

@@ -32,30 +32,59 @@ class FakeGraphQLClient(GitHubGraphQLClient):
     regression passed the suite.
     """
 
-    def __init__(self, pages: list[dict[str, Any]] | None = None) -> None:
+    def __init__(self, pages: dict[str, list[dict[str, Any]]] | None = None) -> None:
         super().__init__(token="fake-token-not-used", min_interval=0.0)
         self._pages = (
             copy.deepcopy(pages) if pages is not None else self._from_fixtures()
         )
 
     @staticmethod
-    def _from_fixtures() -> list[dict[str, Any]]:
-        return [
-            json.loads((FIXTURES / name).read_text(encoding="utf-8"))
-            for name in ("search_page_pr.json", "search_page_issue.json")
-        ]
+    def _from_fixtures() -> dict[str, list[dict[str, Any]]]:
+        """Both fixtures serve both connections.
 
-    def search_page(self, expression: str, after: str | None) -> dict[str, Any]:
-        self.calls.append((expression, after))
-        index = 0 if after is None else int(after.split("-")[1]) + 1
-        if index >= len(self._pages):
-            # Exhausted: an honest empty page, exactly as the API would end.
-            return {
-                "data": {"search": {"nodes": [], "pageInfo": {"hasNextPage": False}}}
+        The captured pages were produced by `search`, whose node shape matches the
+        two connections (verified live: `repository.issues` and `pullRequests`
+        return every field the fixtures carry). The PR page has the PR-only fields,
+        the issue page has none, so `pull_request_row` filters correctly on either.
+        """
+        return {
+            kind: [
+                json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+                for name in ("search_page_pr.json", "search_page_issue.json")
+            ]
+            for kind in ("issues", "pull_requests")
+        }
+
+    @staticmethod
+    def _as_connection(payload: dict[str, Any], kind: str) -> dict[str, Any]:
+        """Re-home a captured `search` page under `data.repository.<camelField>`."""
+        from github_graphql.client import _CONNECTION_FIELD
+
+        field = _CONNECTION_FIELD.get(kind, kind)
+        return {
+            "data": {
+                **(payload.get("data") or {}),
+                "repository": {
+                    field: copy.deepcopy((payload.get("data") or {})["search"])
+                },
             }
-        page = copy.deepcopy(self._pages[index])
-        page["data"]["search"]["pageInfo"] = {
-            "hasNextPage": index + 1 < len(self._pages),
+        }
+
+    def connection_page(
+        self, kind: str, repo_slug: str, after: str | None
+    ) -> dict[str, Any]:
+        from github_graphql.client import _CONNECTION_FIELD, empty_page
+
+        field = _CONNECTION_FIELD.get(kind, kind)
+        self.calls.append((f"{kind}:{repo_slug}", after))
+        pages = self._pages.get(kind, [])
+        index = 0 if after is None else int(after.split("-")[1]) + 1
+        if index >= len(pages):
+            # Exhausted: an honest empty page, exactly as the API would end.
+            return empty_page(kind)
+        page = self._as_connection(pages[index], kind)
+        page["data"]["repository"][field]["pageInfo"] = {
+            "hasNextPage": index + 1 < len(pages),
             "endCursor": f"cursor-{index}",
         }
         self.points_used += int(

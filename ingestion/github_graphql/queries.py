@@ -144,8 +144,114 @@ _FRAGMENT_PULL_REQUEST = f"""
   }}
 }}"""
 
-#: The one query the source runs. `$q` is the search expression
-#: (`repo:<slug> is:issue sort:updated-asc`), `$after` the paging cursor.
+#: The issue connection: fully pageable, unlike `search`.
+#:
+#: Why not search (measured 2026-11-28 against apache/airflow): `search` stops at
+#: **1 000 results** (`hasNextPage` becomes false at page 10) while reporting
+#: `issueCount: 71 822`, so a "full history" through it is impossible and the gap
+#: is invisible. `repository.issues` / `repository.pullRequests` page without that
+#: cap (verified 12 pages deep, `hasNextPage: true`), which is what D5 promises.
+#:
+#: Shape note: `issues` *includes* pull requests as `Issue` nodes, so it carries the
+#: AC-1 children; `pullRequests` carries the AC-3 fields on its own nodes.
+ISSUES_QUERY = f"""
+query Issues($owner: String!, $name: String!, $after: String) {{
+  rateLimit {{ cost remaining resetAt }}
+  repository(owner: $owner, name: $name) {{
+    issues(first: {SEARCH_PAGE_SIZE}, after: $after, orderBy: {{field: UPDATED_AT, direction: ASC}}) {{
+      totalCount
+      pageInfo {{ hasNextPage endCursor }}
+      nodes {{
+        __typename
+        number
+        title
+        state
+        url
+        createdAt
+        updatedAt
+        closedAt
+        author {{ login }}
+        bodyText
+        comments(first: {COMMENTS_INLINE}) {{
+          totalCount
+          pageInfo {{ hasNextPage }}
+          nodes {{ databaseId bodyText createdAt updatedAt author {{ login }} }}
+        }}
+        reactions(first: {WIDE_LIST_CAP}) {{
+          totalCount
+          nodes {{ content createdAt user {{ login }} }}
+        }}
+        labels(first: {WIDE_LIST_CAP}) {{
+          totalCount
+          nodes {{ name color description }}
+        }}
+        assignees(first: {WIDE_LIST_CAP}) {{
+          totalCount
+          nodes {{ login name }}
+        }}
+      }}
+    }}
+  }}
+}}
+"""
+
+PULL_REQUESTS_QUERY = f"""
+query PullRequests($owner: String!, $name: String!, $after: String) {{
+  rateLimit {{ cost remaining resetAt }}
+  repository(owner: $owner, name: $name) {{
+    pullRequests(first: {SEARCH_PAGE_SIZE}, after: $after, orderBy: {{field: UPDATED_AT, direction: ASC}}) {{
+      totalCount
+      pageInfo {{ hasNextPage endCursor }}
+      nodes {{
+        __typename
+        number
+        title
+        state
+        url
+        createdAt
+        updatedAt
+        closedAt
+        author {{ login }}
+        bodyText
+        merged
+        mergedAt
+        mergedBy {{ login }}
+        mergeCommit {{ oid }}
+        mergeable
+        mergeStateStatus
+        isDraft
+        additions
+        deletions
+        changedFiles
+        comments(first: {COMMENTS_INLINE}) {{
+          totalCount
+          pageInfo {{ hasNextPage }}
+          nodes {{ databaseId bodyText createdAt updatedAt author {{ login }} }}
+        }}
+        reactions(first: {WIDE_LIST_CAP}) {{
+          totalCount
+          nodes {{ content createdAt user {{ login }} }}
+        }}
+        labels(first: {WIDE_LIST_CAP}) {{
+          totalCount
+          nodes {{ name color description }}
+        }}
+        assignees(first: {WIDE_LIST_CAP}) {{
+          totalCount
+          nodes {{ login name }}
+        }}
+        reviews(first: {REVIEWS_INLINE}) {{
+          totalCount
+          pageInfo {{ hasNextPage }}
+          nodes {{ databaseId state bodyText submittedAt author {{ login }} }}
+        }}
+      }}
+    }}
+  }}
+}}
+"""
+
+#: Kept for the fan-out path and the fixtures' provenance; not used for paging.
 SEARCH_QUERY = f"""
 query SearchIssues($q: String!, $after: String) {{
   rateLimit {{ cost remaining resetAt }}
@@ -195,13 +301,22 @@ query ItemDetail(
 
 
 def search_expression(repo_slug: str) -> str:
-    """The `search` expression for a repository: both issues and PRs, oldest update first.
+    """Deprecated: the `search` expression used before the 1 000-result cap was found.
 
-    `sort:updated-asc` matters for two reasons: it makes the cursor walk match
-    the `updatedAt` incremental cursor (D5), and it keeps page order stable
-    across runs, which is what makes the resumable load repeatable.
+    Kept only because the fixtures in `ingestion/tests/fixtures/` were captured
+    with it — a fixture's provenance must stay answerable. The source pages
+    `repository.issues` / `repository.pullRequests` instead (`ISSUES_QUERY`,
+    `PULL_REQUESTS_QUERY`); see `split_slug`.
     """
-    return f"repo:{repo_slug} is:issue sort:updated-asc"
+    return f"repo:{repo_slug} sort:updated-asc"
+
+
+def split_slug(repo_slug: str) -> tuple[str, str]:
+    """`apache/airflow` -> `("apache", "airflow")`, for the connection queries."""
+    owner, _, name = repo_slug.partition("/")
+    if not owner or not name or "/" in name:
+        raise ValueError(f"expected 'owner/name', got {repo_slug!r}")
+    return owner, name
 
 
 _NAME = re.compile(r"[A-Za-z_]\w*")
