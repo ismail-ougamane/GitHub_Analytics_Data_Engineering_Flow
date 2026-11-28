@@ -207,3 +207,34 @@ Each step ends with a demo and a test to review before the next one starts.
   `assert (0, 5) >= (1, 0)` — the guard rejects a silently downgraded dlt.
 - **No regression:** `pytest snowflake/tests` still **14 passed**;
   `ruff check` and `ruff format --check` clean.
+
+### 2026-11-27 — Step 2: the GraphQL contract, offline
+
+- `ingestion/github_graphql/queries.py` — the one `SEARCH_QUERY` (page size 100,
+  cursor `$after`, `rateLimit` for self-throttling), a `DETAIL_QUERY` for fan-out
+  (D7), the field lists (`ISSUE_FIELDS`, `PULL_REQUEST_FIELDS`), the
+  `OUT_OF_SCOPE_FIELDS` list, `search_expression()`, and a small
+  `selected_fields()` parser that makes "out of scope" machine-checkable.
+- Two **verbatim live fixtures** (`ingestion/tests/fixtures/`), captured with
+  `gh` and reproducible via `refresh_fixtures.py` (cost: **2 points**):
+  `search_page_pr.json` (PR #11195: 17 comments, 15 reviews, 59 reactions,
+  2 labels, merged, 2534/3213/59) and `search_page_issue.json` (issue #11334:
+  22 comments, 187 reactions → **100 inline**, 5 labels).
+- `ingestion/tests/test_queries.py` — 37 checks: fixture validity, no token in a
+  fixture, every field the query declares is really requested, one `search` for
+  both fragments, page size / cursor / inline windows, the fan-out trigger is
+  readable per item, the cap is a *detectable* truncation, and the parser itself.
+- **RED → GREEN, three times:**
+  1. the first run failed 4 tests: the fixture lacked search-level `pageInfo`
+     and the field scan reported nothing — the scan was the bug, replaced by
+     `selected_fields()`;
+  2. injecting `statusCheckRollup` into `DETAIL_QUERY` **passed**, which exposed
+     a real hole — the guard only checked `SEARCH_QUERY`. Parametrising it over
+     `ALL_QUERIES` made the same injection fail as
+     `[statusCheckRollup-DETAIL_QUERY]`;
+  3. the refresh script replaced *every* `first: 100`, silently shrinking the
+     reaction window to 1 and breaking the cap test. Fixed to change only the
+     page size; the fixture now shows 187 → 100 as intended.
+- Final: **51 ingestion tests + 14 Snowflake = 65 passed**; ruff clean;
+  `refresh_fixtures.py` re-runs and reproduces the fixtures exactly apart from
+  `rateLimit` (asserted by a test).

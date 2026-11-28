@@ -1,0 +1,245 @@
+"""The GraphQL contract with GitHub: the query text and its response shape.
+
+Why one string and not a query DSL: the query is the *interface* of this source.
+Keeping it as literal text means a reviewer can diff it against GitHub's schema
+(`gh api graphql -f query=...`), and Step 2's tests can assert on the fields it
+asks for without executing it.
+
+Decisions this file encodes (see the ticket doc):
+- D3 — one `search` call; `__typename` routes the node to `issues` /
+  `pull_requests`;
+- D7 — 30 comments and 20 reviews inline (the measured 5-point page), with
+  `pageInfo.hasNextPage` as the fan-out trigger; reactions/labels/assignees are
+  read inline and capped at 100.
+"""
+
+from __future__ import annotations
+
+import re
+
+SEARCH_PAGE_SIZE = 100
+COMMENTS_INLINE = 30
+REVIEWS_INLINE = 20
+WIDE_LIST_CAP = 100
+
+#: Field and alias names the pipeline expects on every search node.
+ISSUE_FIELDS = (
+    "__typename",
+    "number",
+    "title",
+    "state",
+    "url",
+    "createdAt",
+    "updatedAt",
+    "closedAt",
+    "author",
+    "bodyText",
+    "comments",
+    "reactions",
+    "labels",
+    "assignees",
+)
+
+#: PR-only additions (AC-2/AC-3 of ticket 006).
+PULL_REQUEST_FIELDS = (
+    "merged",
+    "mergedAt",
+    "mergedBy",
+    "mergeCommit",
+    "mergeable",
+    "mergeStateStatus",
+    "isDraft",
+    "additions",
+    "deletions",
+    "changedFiles",
+    "reviews",
+)
+
+#: Deliberately absent. The ticket lists these as out of scope; a test enforces
+#: that they never creep back in ("it was one line" is how schemas grow).
+OUT_OF_SCOPE_FIELDS = (
+    "statusCheckRollup",
+    "milestone",
+    "timelineItems",
+    "projectItems",
+    "reviewRequests",
+    "comments_totalCount_only",
+    "commits",
+)
+
+_FRAGMENT_ISSUE = f"""
+... on Issue {{
+  __typename
+  number
+  title
+  state
+  url
+  createdAt
+  updatedAt
+  closedAt
+  author {{ login }}
+  bodyText
+  comments(first: {COMMENTS_INLINE}) {{
+    totalCount
+    pageInfo {{ hasNextPage }}
+    nodes {{ databaseId bodyText createdAt updatedAt author {{ login }} }}
+  }}
+  reactions(first: {WIDE_LIST_CAP}) {{
+    totalCount
+    nodes {{ content createdAt user {{ login }} }}
+  }}
+  labels(first: {WIDE_LIST_CAP}) {{
+    totalCount
+    nodes {{ name color description }}
+  }}
+  assignees(first: {WIDE_LIST_CAP}) {{
+    totalCount
+    nodes {{ login name }}
+  }}
+}}"""
+
+_FRAGMENT_PULL_REQUEST = f"""
+... on PullRequest {{
+  __typename
+  number
+  title
+  state
+  url
+  createdAt
+  updatedAt
+  closedAt
+  author {{ login }}
+  bodyText
+  merged
+  mergedAt
+  mergedBy {{ login }}
+  mergeCommit {{ oid }}
+  mergeable
+  mergeStateStatus
+  isDraft
+  additions
+  deletions
+  changedFiles
+  comments(first: {COMMENTS_INLINE}) {{
+    totalCount
+    pageInfo {{ hasNextPage }}
+    nodes {{ databaseId bodyText createdAt updatedAt author {{ login }} }}
+  }}
+  reactions(first: {WIDE_LIST_CAP}) {{
+    totalCount
+    nodes {{ content createdAt user {{ login }} }}
+  }}
+  labels(first: {WIDE_LIST_CAP}) {{
+    totalCount
+    nodes {{ name color description }}
+  }}
+  assignees(first: {WIDE_LIST_CAP}) {{
+    totalCount
+    nodes {{ login name }}
+  }}
+  reviews(first: {REVIEWS_INLINE}) {{
+    totalCount
+    pageInfo {{ hasNextPage }}
+    nodes {{ databaseId state bodyText submittedAt author {{ login }} }}
+  }}
+}}"""
+
+#: The one query the source runs. `$q` is the search expression
+#: (`repo:<slug> is:issue sort:updated-asc`), `$after` the paging cursor.
+SEARCH_QUERY = f"""
+query SearchIssues($q: String!, $after: String) {{
+  rateLimit {{ cost remaining resetAt }}
+  search(query: $q, type: ISSUE, first: {SEARCH_PAGE_SIZE}, after: $after) {{
+    issueCount
+    pageInfo {{ hasNextPage endCursor }}
+    nodes {{{_FRAGMENT_ISSUE}{_FRAGMENT_PULL_REQUEST}
+    }}
+  }}
+}}
+"""
+
+#: Fan-out query for an item whose inline window was exceeded (D7).
+DETAIL_QUERY = """
+query ItemDetail(
+  $owner: String!
+  $name: String!
+  $number: Int!
+  $commentsAfter: String
+  $reviewsAfter: String
+) {
+  repository(owner: $owner, name: $name) {
+    issueOrPullRequest(number: $number) {
+      __typename
+      ... on Issue {
+        number
+        comments(first: 100, after: $commentsAfter) {
+          pageInfo { hasNextPage endCursor }
+          nodes { databaseId bodyText createdAt updatedAt author { login } }
+        }
+      }
+      ... on PullRequest {
+        number
+        comments(first: 100, after: $commentsAfter) {
+          pageInfo { hasNextPage endCursor }
+          nodes { databaseId bodyText createdAt updatedAt author { login } }
+        }
+        reviews(first: 100, after: $reviewsAfter) {
+          pageInfo { hasNextPage endCursor }
+          nodes { databaseId state bodyText submittedAt author { login } }
+        }
+      }
+    }
+  }
+}
+"""
+
+
+def search_expression(repo_slug: str) -> str:
+    """The `search` expression for a repository: both issues and PRs, oldest update first.
+
+    `sort:updated-asc` matters for two reasons: it makes the cursor walk match
+    the `updatedAt` incremental cursor (D5), and it keeps page order stable
+    across runs, which is what makes the resumable load repeatable.
+    """
+    return f"repo:{repo_slug} is:issue sort:updated-asc"
+
+
+_NAME = re.compile(r"[A-Za-z_]\w*")
+_OPERATION_KEYWORDS = {"query", "mutation", "subscription", "fragment"}
+_NON_FIELDS = _OPERATION_KEYWORDS | {"on", "true", "false"}
+
+
+def selected_fields(query: str) -> set[str]:
+    """Every field name a GraphQL query selects, at any nesting level.
+
+    A brace-aware token walk rather than one regex, because a field can be
+    followed by arguments (`comments(first: 30) {`), share a line with its
+    selection set (`pageInfo { hasNextPage }`), or be spread as a fragment
+    (`... on Issue`). Tokens are split on whitespace *and* braces, so
+    consecutive scalars on separate lines are not lost; for every `{` the field
+    is the token before it, and argument words (`first`, `type`) are never
+    reported as fields.
+
+    This is the thing that makes "out of scope" enforceable, so it is tested
+    against a tiny query as well as the real one.
+    """
+    fields: set[str] = set()
+    tokens = re.split(r"[\s{}]", query.replace("(", " ("))
+    for index, token in enumerate(tokens):
+        if not token:
+            continue
+        if tokens[index : index + 2] == ["...", "on"]:
+            continue  # fragment type condition: `... on PullRequest`
+        if token == "...":
+            continue
+        if index > 0 and tokens[index - 1] in _OPERATION_KEYWORDS:
+            continue  # operation name: `query SearchIssues(`
+        if index + 1 < len(tokens) and tokens[index + 1] == "(":
+            # `comments(first: 30) {` -> the field name is the token before `(`
+            continue
+        if index > 0 and tokens[index - 1] == "(":
+            continue
+        if token.startswith("$") or not _NAME.fullmatch(token):
+            continue
+        fields.add(token)
+    return {f for f in fields if f not in _NON_FIELDS}
