@@ -183,3 +183,27 @@ Each step ends with a demo and a test to review before the next one starts.
   `apache/airflow` (see "Repository correction").
 - Carried the unrelated local `.gitignore` line (`learning`) onto this branch so
   a non-tracked working tree does not block the checkout.
+- **Rebased onto the Ticket 005 branch** (`809c3c7`, stacked PR): 006 needs
+  `pyproject.toml` and `snowflake/`, and neither is on `origin/main` — Ticket 005
+  is not merged yet. A first rebase onto `origin/main` had produced a tree
+  without `pyproject.toml`; that branch was discarded, not force-pushed.
+
+### 2026-11-27 — Step 1: skeleton and dependency
+
+- `dlt[snowflake]>=1.0` added to `pyproject.toml` (installed: **dlt 1.32.0**, via
+  `uv sync`); the project description now says `tickets 005+`.
+- New package `ingestion/github_graphql/` with `__init__.py` (version, docstring
+  pointing at D2); `ingestion/tests/conftest.py` puts `ingestion/` on `sys.path`
+  the way `snowflake/tests/test_setup_sql.py` does, and
+  `ingestion/tests/fixtures/` is created for Step 2.
+- `ingestion/tests/test_package.py` — 5 checks: the package imports, it lives in
+  `ingestion/` and no `dlt/` directory exists, `dlt` is installed and `>=1.0`,
+  `dlt` is declared in `pyproject.toml`, the fixtures dir exists.
+- **RED → GREEN recorded.** RED: `test_dlt_is_installed_and_new_enough` and
+  `test_dlt_is_pinned_in_pyproject` failed (`ModuleNotFoundError: dlt`,
+  `assert '"dlt' in 'snowflake-connector-python>=3.17.0'`), 2 failed / 12 passed.
+  GREEN after `uv sync`: **14 passed**. A second RED proof, with a fake
+  `dlt.__version__ = "0.5.0"` on `PYTHONPATH`, fails on
+  `assert (0, 5) >= (1, 0)` — the guard rejects a silently downgraded dlt.
+- **No regression:** `pytest snowflake/tests` still **14 passed**;
+  `ruff check` and `ruff format --check` clean.
