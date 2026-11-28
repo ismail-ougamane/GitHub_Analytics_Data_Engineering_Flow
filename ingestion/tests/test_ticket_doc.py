@@ -64,7 +64,7 @@ def test_the_decisions_that_came_out_of_the_challenge_are_recorded() -> None:
         "github_raw",
         "GITHUB_TOKEN",
         "apache/airflow",
-        "No new Snowflake object",
+        "github_graphql",
     ):
         assert marker in text, marker
 

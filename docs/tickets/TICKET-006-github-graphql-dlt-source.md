@@ -16,7 +16,7 @@ this ticket: a criterion that cannot fail is not a criterion.
 | AC-2 | Pull requests are extracted with comments, reactions, labels and assignees | `ingestion/tests/test_normalize.py::test_pull_request_page` — `pull_requests` + the four child tables |
 | AC-3 | Pull requests also carry reviews, merge fields and code-change sizes | `ingestion/tests/test_normalize.py::test_pull_request_page` — `pull_requests__reviews` is populated; `merged`, `merged_at`, `merged_by`, `merge_commit_sha`, `mergeable` present on the row; `additions`, `deletions`, `changed_files` are integers |
 | AC-4 | Nested lists land as child tables linked by `_dlt_parent_id` | `ingestion/tests/test_normalize.py::test_every_child_table_has_parent_id` — asserts `_dlt_parent_id` on **every** child table and that each referenced parent id exists in the parent table |
-| AC-5 | The pipeline loads into the Snowflake raw layer through the existing loader identity | `ingestion/tests/test_pipeline_snowflake.py` (offline: dialect + config) and `ingestion/tests/verify_live.py` (`list_tables` proof); no new Snowflake object created |
+| AC-5 | The pipeline loads into the Snowflake raw layer through the existing loader identity | `ingestion/tests/test_pipeline_snowflake.py` (offline config) + `ingestion/tests/verify_live.py` — 14 live checks incl. warehouse-side `_dlt_parent_id` joins and the grant set unchanged; the only new objects are the `github_raw.github_graphql` schema and its tables, owned by `data_engineer` |
 
 ## Scope
 
@@ -124,11 +124,18 @@ not.
 
 `ingestion` is tested offline against a `filesystem` destination (AC-4 needs no
 network), then loaded live into Snowflake with
-`dlt.pipeline(destination="snowflake", dataset_name="github_raw")`. The live
+`dlt.pipeline(destination="snowflake", dataset_name="github_graphql")`. The live
 target reuses Ticket 005 exactly: user `dlt_dev`, key pair
-`~/.snowflake/keys/github_raw/dlt_dev/rsa_key.p8`, `DEFAULT_NAMESPACE`
-`github_raw.public`. **No new Snowflake object** is created — Ticket 005 granted
-`USAGE` on `PUBLIC` only, so the dataset must stay `github_raw`.
+`~/.snowflake/keys/github_raw/dlt_dev/rsa_key.p8`.
+
+**Amended 2026-11-28 by a live load.** The first plan said the dataset would be
+`PUBLIC`, because Ticket 005 granted `USAGE` on `github_raw.PUBLIC`. That is
+insufficient: 005 deliberately did *not* grant `CREATE TABLE` there, so the load
+fails with `Insufficient privileges to operate on schema 'PUBLIC'`. 005's own
+design is that dlt creates its schema as `data_engineer` and owns it, so the
+dataset is **`github_raw.github_graphql`**. No grant and no new database, role,
+user or warehouse is added — verified live: `data_engineer` keeps exactly its
+four privileges and owns only objects it created.
 
 ### D9 — The token never touches the repository
 
@@ -280,3 +287,36 @@ Each step ends with a demo and a test to review before the next one starts.
   on a load, and `state_section` is a source parameter so a second repository (or
   a test) need not inherit the first one's cursor.
 - Final: **80 ingestion tests + 14 Snowflake = 94 passed**; ruff clean.
+
+### 2026-11-28 — Step 4: the Snowflake destination, proven live
+
+- New `ingestion/github_graphql/snowflake.py`: credentials from the key pair
+  (`~/.snowflake/keys/github_raw/dlt_dev/rsa_key.p8`, never the repo), account from
+  `SNOWFLAKE_ACCOUNT` or `~/.snowflake/connections.toml`, dataset `github_graphql`.
+- New `ingestion/tests/test_pipeline_snowflake.py` (10 offline checks) and
+  `ingestion/tests/verify_live.py` (**14 live checks**, non-zero exit on failure —
+  proven by pointing it at a non-existent dataset: `1/7 checks passed`, `exit 1`).
+- **Live load succeeded** (`state: loaded`, 2 points of fixture replay) into
+  `github_raw.github_graphql`: `issues` (1), `issues__comments` (17),
+  `issues__labels` (2), `issues__reactions` (59), `pull_requests` (1),
+  `pull_requests__reviews` (15). **14/14 live checks pass**, including four
+  warehouse-side `LEFT JOIN` orphan checks on `_dlt_parent_id`, and
+  `AC-3` read back from the warehouse: `#11195 +2534/-3213/59 merged=True by=kaxil`.
+- **Three live findings, each corrected in the code:**
+  1. **dlt's Snowflake fields are `username` / `host`, not `user` / `account`.**
+     A wrong key is silently ignored by the resolver, which surfaced as
+     *"missing field `host`"* rather than *"unknown field `user`"*.
+  2. **`host` must be the account *locator*, not a hostname.** Passing
+     `acct.snowflakecomputing.com` made dlt request
+     `acct.snowflakecomputing.com.snowflakecomputing.com` and fail on the
+     certificate. The connector's own `con.host` confirmed the real host.
+  3. **The load cannot go into `PUBLIC`.** Ticket 005 granted `USAGE` but not
+     `CREATE TABLE` on `github_raw.PUBLIC`, so the load failed with
+     `100132 … Insufficient privileges to operate on schema 'PUBLIC'`. Verified the
+     intended path works: `data_engineer` may `CREATE SCHEMA`, and dlt then owns
+     what it creates. **D8 is therefore amended: the dataset is
+     `github_raw.github_graphql`, not `PUBLIC`.** No grant was added;
+     `data_engineer` still holds exactly Ticket 005's four privileges, and owns only
+     objects whose name contains `GITHUB_GRAPHQL` (checked live: 22 grants,
+     **0 foreign ownership**).
+- Final: **90 ingestion tests + 14 Snowflake = 104 passed**; ruff clean.
