@@ -73,13 +73,11 @@ class FakeGraphQLClient(GitHubGraphQLClient):
         not only in production.
         """
         connection = self._node_for(number).get("comments") or {}
-        for comment in list(connection.get("nodes") or [])[skip:]:
-            yield comment
+        yield from list(connection.get("nodes") or [])[skip:]
 
     def detail_reviews(self, repo_slug: str, number: int, skip: int = 0):
         connection = self._node_for(number).get("reviews") or {}
-        for review in list(connection.get("nodes") or [])[skip:]:
-            yield review
+        yield from list(connection.get("nodes") or [])[skip:]
 
     @staticmethod
     def _as_connection(payload: dict[str, Any], kind: str) -> dict[str, Any]:

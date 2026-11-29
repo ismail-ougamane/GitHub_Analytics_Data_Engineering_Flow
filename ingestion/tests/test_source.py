@@ -603,6 +603,24 @@ def test_the_connection_field_names_match_the_api() -> None:
     )
 
 
+def test_every_client_the_source_accepts_can_do_the_fan_out() -> None:
+    """The source calls `pages()` *and* the fan-out; a client must do both.
+
+    `run.py`'s progress wrapper implemented only `pages()`, and the full load
+    died with `'StreamingClient' object has no attribute 'detail_comments'` the
+    moment the fan-out was wired in. Checking the interface here catches that
+    class of break without running anything.
+    """
+    from github_graphql.client import GraphQLClient
+
+    required = {"pages", "detail_comments", "detail_reviews", "calls"}
+    for name in required:
+        assert hasattr(GraphQLClient, name), name
+    fake = FakeGraphQLClient()
+    for name in required - {"calls"}:
+        assert callable(getattr(fake, name)), f"the fake must implement {name}"
+
+
 def test_the_fan_out_completes_a_truncated_comment_list() -> None:
     """D7 made real: the inline window is 5, the fixture issue has 22 comments.
 
