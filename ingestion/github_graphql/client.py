@@ -89,9 +89,16 @@ class GitHubGraphQLClient:
     token: str
     url: str = GITHUB_GRAPHQL_URL
     min_interval: float = MIN_SECONDS_BETWEEN_SEARCHES
-    #: A 25-minute run across ~720 pages will meet transient 5xx; 3 attempts at
-    #: 2/4/8s was too thin (a live run died on page 3 of pullRequests).
-    max_retries: int = 8
+    #: How long to keep retrying one page before giving up, in seconds.
+    #:
+    #: A fixed attempt count was the wrong shape: 8 attempts at 2/4/8/16/32/60s
+    #: lasted ~4 minutes, and GitHub answered 502 for longer than that during a
+    #: live run. A multi-hour load should wait out an outage, not throw away its
+    #: progress, so the budget is expressed as *time*. 30 minutes is generous
+    #: enough for a real incident and bounded enough that a permanently broken
+    #: request still fails visibly.
+    retry_budget_seconds: float = 30 * 60
+    max_retries: int = 100
     sleep: Any = time.sleep
     #: Points and time spent, for the ticket's cost reporting.
     points_used: int = 0
@@ -156,6 +163,7 @@ class GitHubGraphQLClient:
         if after:
             variables["after"] = after
         last_error: Exception | None = None
+        deadline = time.monotonic() + self.retry_budget_seconds
         for attempt in range(self.max_retries):
             self._wait()
             try:
@@ -167,10 +175,12 @@ class GitHubGraphQLClient:
             except urllib.error.HTTPError as exc:  # 403 / 429 limits, 5xx transient
                 last_error = exc
                 # Transient server errors are expected on a long run: GitHub
-                # answered 502 Bad Gateway mid-load on 2026-11-28, and the same
-                # request succeeded seconds later. Both classes are retried.
+                # answered 502 Bad Gateway for minutes at a time on 2026-11-28.
+                # Keep retrying until the time budget runs out, not until an
+                # attempt counter does — a 3-hour load must not die at page 100
+                # because of a 5-minute outage.
                 retryable = exc.code in (403, 429) or 500 <= exc.code < 600
-                if not retryable or attempt == self.max_retries - 1:
+                if not retryable or time.monotonic() >= deadline:
                     break
                 retry_after = float(
                     (exc.headers or {}).get("Retry-After")
@@ -187,7 +197,7 @@ class GitHubGraphQLClient:
                 # all — `IncompleteRead` ended a live run at ~page 15. These are
                 # the most transient failures there are, so retry them too.
                 last_error = exc
-                if attempt == self.max_retries - 1:
+                if time.monotonic() >= deadline:
                     break
                 backoff = min(2 ** (attempt + 1), 60)
                 self.sleep(backoff)
@@ -195,7 +205,8 @@ class GitHubGraphQLClient:
             finally:
                 self._last_call_at = time.monotonic()
         raise RateLimitExhausted(
-            f"{kind} failed after {self.max_retries} attempts: {last_error}"
+            f"{kind} failed after {self.max_retries} attempts "
+            f"over {self.retry_budget_seconds:.0f}s budget: {last_error}"
         )
 
     # ------------------------------------------------------------------ #

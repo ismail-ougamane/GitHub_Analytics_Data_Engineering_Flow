@@ -57,7 +57,9 @@ def test_every_named_test_actually_exists() -> None:
     for path in (REPO_ROOT / "ingestion" / "tests").iterdir():
         if path.suffix == ".py":
             defined.update(
-                re.findall(r"^def (test_\w+)", path.read_text(encoding="utf-8"), re.MULTILINE)
+                re.findall(
+                    r"^def (test_\w+)", path.read_text(encoding="utf-8"), re.MULTILINE
+                )
             )
             defined.add(path.name)  # a test module referenced by filename
         elif path.name == "verify_live.py" or path.suffix == ".json":
@@ -67,7 +69,11 @@ def test_every_named_test_actually_exists() -> None:
     for line in text.splitlines():
         if re.match(r"^\| AC-\d+ \|", line):
             referenced.update(re.findall(r"\b((?:test_)?\w+\.py|test_\w+)\b", line))
-    missing = sorted(name for name in referenced if not name.startswith("...") and name not in defined)
+    missing = sorted(
+        name
+        for name in referenced
+        if not name.startswith("...") and name not in defined
+    )
     assert not missing, f"the AC table cites tests that do not exist: {missing}"
 
 

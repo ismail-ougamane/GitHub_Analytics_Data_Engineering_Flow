@@ -433,6 +433,55 @@ def test_a_truncated_response_is_retried() -> None:
     assert sleeps, "the retry must back off"
 
 
+def test_a_sustained_outage_is_retried_past_the_old_attempt_limit() -> None:
+    """A 5-minute 502 outage killed a 3-hour run at page ~100 (2026-11-28).
+
+    Retrying on an attempt counter was the bug: 8 attempts covered ~4 minutes.
+    The budget is time-based now, so a longer outage is waited out.
+    """
+    import urllib.error
+
+    sleeps: list[float] = []
+    client = GitHubGraphQLClient(
+        token="x", min_interval=0.0, sleep=sleeps.append, retry_budget_seconds=600
+    )
+    attempts = {"n": 0}
+
+    def flaky_post(query, variables):
+        attempts["n"] += 1
+        if attempts["n"] <= 12:  # far more than the old 8-attempt ceiling
+            raise urllib.error.HTTPError("u", 502, "Bad Gateway", None, None)  # type: ignore[arg-type]
+        return {
+            "data": {
+                "repository": {
+                    "issues": {"nodes": [], "pageInfo": {"hasNextPage": False}}
+                }
+            }
+        }
+
+    client._post = flaky_post  # type: ignore[method-assign]
+    client.connection_page("issues", "apache/airflow", None)
+    assert attempts["n"] == 13, "12 consecutive 502s must not end the load"
+
+
+def test_a_permanent_failure_still_stops_at_the_budget() -> None:
+    """The budget must be bounded: an always-failing request has to give up."""
+    import urllib.error
+
+    from github_graphql.client import RateLimitExhausted
+
+    client = GitHubGraphQLClient(
+        token="x", min_interval=0.0, sleep=lambda _s: None, retry_budget_seconds=0
+    )
+
+    def always_502(query, variables):
+        raise urllib.error.HTTPError("u", 502, "Bad Gateway", None, None)  # type: ignore[arg-type]
+
+    client._post = always_502  # type: ignore[method-assign]
+    with pytest.raises(RateLimitExhausted, match="budget"):
+        client.connection_page("issues", "apache/airflow", None)
+
+
 def test_a_transient_5xx_is_retried() -> None:
     """GitHub answered 502 mid-load on 2026-11-28; the same call then succeeded.
 
