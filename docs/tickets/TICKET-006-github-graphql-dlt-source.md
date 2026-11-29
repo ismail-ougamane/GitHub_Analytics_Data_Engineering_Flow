@@ -12,11 +12,11 @@ this ticket: a criterion that cannot fail is not a criterion.
 
 | ID | Criterion | Proof (automated) |
 |----|-----------|-------------------|
-| AC-1 | Issues are extracted with comments, reactions, labels and assignees | `ingestion/tests/test_normalize.py` — the `issues` row plus `issues__comments`, `issues__reactions`, `issues__labels`, `issues__assignees` are all non-empty for the issue fixture page |
-| AC-2 | Pull requests are extracted with comments, reactions, labels and assignees | `ingestion/tests/test_normalize.py::test_pull_request_page` — `pull_requests` + the four child tables |
-| AC-3 | Pull requests also carry reviews, merge fields and code-change sizes | `ingestion/tests/test_normalize.py::test_pull_request_page` — `pull_requests__reviews` is populated; `merged`, `merged_at`, `merged_by`, `merge_commit_sha`, `mergeable` present on the row; `additions`, `deletions`, `changed_files` are integers |
-| AC-4 | Nested lists land as child tables linked by `_dlt_parent_id` | `ingestion/tests/test_normalize.py::test_every_child_table_has_parent_id` — asserts `_dlt_parent_id` on **every** child table and that each referenced parent id exists in the parent table |
-| AC-5 | The pipeline loads into the Snowflake raw layer through the existing loader identity | `ingestion/tests/test_pipeline_snowflake.py` (offline config) + `ingestion/tests/verify_live.py` — 14 live checks incl. warehouse-side `_dlt_parent_id` joins and the grant set unchanged; the only new objects are the `github_raw.github_graphql` schema and its tables, owned by `data_engineer` |
+| AC-1 | Issues are extracted with comments, reactions, labels and assignees | `ingestion/tests/test_source.py` — `test_ac1_issues_are_extracted`, `test_ac1_issues_carry_comments`, `..._reactions`, `..._labels`, `test_ac1_assignees_are_a_table_even_when_empty` |
+| AC-2 | Pull requests are extracted with comments, reactions, labels and assignees | `ingestion/tests/test_source.py` — `test_ac2_pull_requests_are_extracted`, `test_ac2_pull_requests_also_appear_as_issues`, `test_ac2_pull_request_children_are_populated` |
+| AC-3 | Pull requests also carry reviews, merge fields and code-change sizes | `ingestion/tests/test_source.py` — `test_ac3_pull_requests_carry_reviews`, `test_ac3_merge_fields_land`, `test_ac3_code_change_sizes_are_integers` |
+| AC-4 | Nested lists land as child tables linked by `_dlt_parent_id` | `ingestion/tests/test_source.py` — `test_ac4_every_child_row_has_a_parent_id`, `test_ac4_every_parent_id_resolves` (a real join), `test_ac4_child_rows_are_not_scalars`; plus four warehouse-side `LEFT JOIN` checks in `verify_live.py` |
+| AC-5 | The pipeline loads into the Snowflake raw layer through the existing loader identity | `ingestion/tests/test_pipeline_snowflake.py` (offline config) + `ingestion/tests/verify_live.py` — 14 live checks incl. `_dlt_parent_id` joins and the grant set unchanged; the only new objects are the `github_raw.github_graphql` schema and its tables, owned by `data_engineer` |
 
 ## Scope
 
@@ -379,10 +379,26 @@ The full history was attempted four times; each death was a real defect, fixed:
    PR pages now emit only `pull_requests` rows, and two tests pin both the rule
    and the reason it exists.
 
-Measured throughput after the fix: **~22 s/page** sustained (early pages run at
-~7 s), so the full 1 283 pages is a couple of hours — the API's rate, not the
-loader's. The run is resumable at page granularity, so an interruption costs one
-page, not the history.
+Measured throughput after the fix: **~7 s/page** sustained, so ~1 440 pages is
+under three hours — the API's compute budget, not the loader.
+
+5. **The same 504 then hit `issues` at page 49**, which proved the cause was
+   general and not specific to `pullRequests`. Timed at depth, four shapes:
+
+   | Query | Result |
+   |---|---|
+   | issues, page 100 + 4 lists | 6.5 s early → **38 s at page 11** → 504 |
+   | issues, page **50** + 4 lists | **3.7 s mean**, 4.8 s max, cost 2, stable |
+   | pullRequests, page 100 + 5 lists | 7 s → 9–24 s deep → 504 at page 16 |
+   | pullRequests, page **50** + 5 lists | **6.9 s mean**, 8.6 s max, cost 3, stable |
+
+   **Page size, not field count, was the lever.** The intermediate fix (dropping
+   PR `labels`/`assignees`/`reactions`) was reverted: at 50 items the full field
+   set is affordable, so no data is traded away for speed. This also meant undoing
+   the "PR pages emit only PR rows" rule, which existed *because* those lists had
+   been removed; its replacement test asserts the opposite invariant — that a
+   PR-derived issue row keeps its labels and counts, which is what would break if
+   the lists were ever dropped again.
 
 ### 2026-11-28 — the redundant schema grant, removed
 

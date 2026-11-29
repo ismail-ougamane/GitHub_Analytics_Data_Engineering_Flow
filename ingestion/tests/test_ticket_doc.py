@@ -45,6 +45,32 @@ def test_every_acceptance_criterion_names_a_test_file() -> None:
             assert "ingestion/tests/" in line, line
 
 
+def test_every_named_test_actually_exists() -> None:
+    """A proof that names a non-existent test is a broken promise.
+
+    The AC table drifted once (it pointed at `test_normalize.py`, which never
+    existed) while the `ingestion/tests/` prefix check kept passing. This walks
+    every `test_*` identifier in the table and requires it to be defined.
+    """
+    text = DOC.read_text(encoding="utf-8")
+    defined: set[str] = set()
+    for path in (REPO_ROOT / "ingestion" / "tests").iterdir():
+        if path.suffix == ".py":
+            defined.update(
+                re.findall(r"^def (test_\w+)", path.read_text(encoding="utf-8"), re.MULTILINE)
+            )
+            defined.add(path.name)  # a test module referenced by filename
+        elif path.name == "verify_live.py" or path.suffix == ".json":
+            defined.add(path.name)
+
+    referenced: set[str] = set()
+    for line in text.splitlines():
+        if re.match(r"^\| AC-\d+ \|", line):
+            referenced.update(re.findall(r"\b((?:test_)?\w+\.py|test_\w+)\b", line))
+    missing = sorted(name for name in referenced if not name.startswith("...") and name not in defined)
+    assert not missing, f"the AC table cites tests that do not exist: {missing}"
+
+
 def test_the_decisions_are_numbered_without_gaps() -> None:
     text = DOC.read_text(encoding="utf-8")
     numbers = [int(n) for n in re.findall(r"^### D(\d+) — ", text, flags=re.MULTILINE)]
