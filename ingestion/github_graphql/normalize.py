@@ -150,24 +150,22 @@ def split_page(
     nodes = (connection_of(payload, kind).get("nodes")) or []
     issues: list[dict[str, Any]] = []
     pull_requests: list[dict[str, Any]] = []
-    if kind == "pull_requests":
-        # A `pull_requests` page must NOT emit `issues` rows: its nodes carry no
-        # labels/assignees/reactions (there is one owner for those — the issues
-        # resource, D3), so an issue row built here would be `None`/`[]` and would
-        # overwrite the good values on a merge. Verified: `issue_row` on a PR node
-        # produced `labels_total_count: None, labels: []`.
-        for node in nodes:
-            if not node or "number" not in node:
-                continue
-            pr_row = pull_request_row(node)
-            if pr_row is not None:
-                pull_requests.append(pr_row)
-        return issues, pull_requests
-
     for node in nodes:
         if not node or "number" not in node:
             continue
+        # A PR node carries labels/assignees/reactions on both connections, so an
+        # `issues` row built from either is complete. (When the PR query briefly
+        # dropped those lists, an issue row from it was `labels_total_count: None`
+        # and would have blanked real data on merge — the two tests
+        # `test_a_pull_request_page_emits_only_pull_request_rows` and
+        # `test_an_issue_row_on_a_pr_node_would_be_incomplete` exist to catch a
+        # regression of that kind, by asserting the PR query really does include
+        # them.)
         issues.append(issue_row(node))
+        if kind == "pull_requests":
+            pr_row = pull_request_row(node)
+            if pr_row is not None:
+                pull_requests.append(pr_row)
     return issues, pull_requests
 
 

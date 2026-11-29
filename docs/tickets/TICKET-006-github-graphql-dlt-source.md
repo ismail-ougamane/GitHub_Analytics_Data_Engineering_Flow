@@ -355,6 +355,35 @@ Consequences, all of them corrections to earlier decisions:
   `ingestion/run_full.sh` (detached launch, logs to `/tmp/full_run.log`).
 - Offline suite: **93 tests**.
 
+### 2026-11-28 — the full run's own failures, and what they taught
+
+The full history was attempted four times; each death was a real defect, fixed:
+
+1. **`502 Bad Gateway`** at pullRequests page 3 → retries were 3 with 2/4/8 s
+   backoff. Raised to 8 attempts, capped at 60 s.
+2. **`IncompleteRead(219264 bytes read, 145091 more expected)`** at ~page 15 — a
+   truncated body is *not* an HTTP status, so it bypassed the HTTPError branch
+   entirely. `http.client.IncompleteRead`, `URLError` and `TimeoutError` now get
+   their own retry clause.
+3. **`504 Gateway Timeout`** at pullRequests page 16, after 8 retries. Not
+   throttling (4 716 of 5 000 points were left): the query was **too heavy**.
+   Timed directly — page 100 with five nested lists took *7 s at page 1 and
+   9–24 s deep*; page 50 with two nested lists took a flat **4.4 s mean**
+   (max 8.2 s, 12/12 pages, cost 1). `PR_PAGE_SIZE = 50`, `PR_COMMENTS_INLINE =
+   20`, `PR_REVIEWS_INLINE = 10`.
+4. **A silent corruption found while making (3) work.** Dropping `labels`,
+   `assignees` and `reactions` from the PR query is safe *because*
+   `repository.issues` covers every PR (D3) — but `split_page` was still building
+   `issues` rows out of PR pages, yielding `labels_total_count: None, labels: []`.
+   On a `merge` write disposition that would have **blanked the real label rows**.
+   PR pages now emit only `pull_requests` rows, and two tests pin both the rule
+   and the reason it exists.
+
+Measured throughput after the fix: **~22 s/page** sustained (early pages run at
+~7 s), so the full 1 283 pages is a couple of hours — the API's rate, not the
+loader's. The run is resumable at page granularity, so an interruption costs one
+page, not the history.
+
 ### 2026-11-28 — the redundant schema grant, removed
 
 - `GRANT USAGE ON SCHEMA github_raw.github_graphql TO ROLE data_engineer` was run

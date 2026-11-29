@@ -171,9 +171,15 @@ def test_out_of_scope_fields_are_not_requested(name: str, field: str) -> None:
 # --------------------------------------------------------------------------- #
 # the paging contract
 # --------------------------------------------------------------------------- #
-def test_the_page_size_is_the_api_maximum() -> None:
-    assert queries.SEARCH_PAGE_SIZE == 100
-    assert "first: 100" in QUERY
+def test_the_page_size_is_a_measured_value_not_the_api_maximum() -> None:
+    """100 is the API maximum but it times out — 50 is the measured optimum.
+
+    `issues` at 100 with four nested lists reached 38 s and 504'd mid-run; at 50
+    with the same fields it is a flat 3.7 s (mean) with identical columns.
+    """
+    assert queries.SEARCH_PAGE_SIZE == 50, "page 100 hit GitHub's compute limit (504)"
+    assert f"issues(first: {queries.SEARCH_PAGE_SIZE}" in queries.ISSUES_QUERY
+    assert f"pullRequests(first: {queries.PR_PAGE_SIZE}" in queries.PULL_REQUESTS_QUERY
 
 
 def test_paging_uses_a_cursor_not_an_offset() -> None:
@@ -182,31 +188,40 @@ def test_paging_uses_a_cursor_not_an_offset() -> None:
 
 
 def test_the_inline_windows_match_the_measured_cost() -> None:
-    """D6/D7: `issues` uses 30 comments / 20 reviews at page 100 (5 points);
-    `pullRequests` must be lighter (50 items, 20/10) or GitHub answers 504."""
-    assert queries.SEARCH_PAGE_SIZE == 100
+    """Both queries run at page 50; the PR query uses narrower inline windows.
+
+    Measured means: issues 3.7 s (cost 2), pullRequests 6.9 s (cost 3) — both
+    stable for 12+ pages, neither near the 504 timeout.
+    """
+    assert queries.SEARCH_PAGE_SIZE == 50
     assert queries.COMMENTS_INLINE == 30
     assert queries.REVIEWS_INLINE == 20
     assert f"comments(first: {queries.COMMENTS_INLINE})" in QUERY
     assert f"reviews(first: {queries.REVIEWS_INLINE})" in QUERY
 
     pr = queries.PULL_REQUESTS_QUERY
-    assert queries.PR_PAGE_SIZE == 50, "page 100 timed out (504) at ~15 pages"
-    assert f"pullRequests(first: {queries.PR_PAGE_SIZE}" in pr
+    assert queries.PR_PAGE_SIZE == 50
     assert f"comments(first: {queries.PR_COMMENTS_INLINE})" in pr
     assert f"reviews(first: {queries.PR_REVIEWS_INLINE})" in pr
+    assert queries.PR_REVIEWS_INLINE <= queries.REVIEWS_INLINE
+    assert queries.PR_COMMENTS_INLINE <= queries.COMMENTS_INLINE
 
 
-def test_the_pull_request_query_omits_lists_the_issues_query_already_covers() -> None:
-    """D3: `repository.issues` includes every PR, so PR labels/assignees/reactions
-    land through that resource. Keeping them on both would double the cost and
-    push the pullRequests query past GitHub's compute limit."""
+def test_the_pull_request_query_carries_its_own_lists() -> None:
+    """Both connections return PR labels/assignees/reactions.
+
+    This is a guard, not a preference. The PR query was briefly slimmed to page 50
+    with those three lists dropped for speed; if they are ever dropped again,
+    `issue_row` on a PR node yields `labels_total_count: None, labels: []` and a
+    merge would blank the real rows. Page 50 *with* the lists is 6.9 s mean, so
+    there is no reason to trade them away (measured 2026-11-28).
+    """
     pr_fields = queries.selected_fields(queries.PULL_REQUESTS_QUERY)
     for field in ("labels", "assignees", "reactions"):
-        assert field not in pr_fields, f"{field} should only come from the issues query"
+        assert field in pr_fields, f"{field} must be requested on the PR query"
     issue_fields = queries.selected_fields(queries.ISSUES_QUERY)
     for field in ("labels", "assignees", "reactions"):
-        assert field in issue_fields, f"{field} must be present on the issues query"
+        assert field in issue_fields, f"{field} must be requested on the issues query"
     for field in queries.PULL_REQUEST_FIELDS:
         assert field in pr_fields, field
 

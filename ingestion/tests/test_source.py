@@ -496,13 +496,13 @@ def test_the_client_refuses_to_invent_a_token(monkeypatch) -> None:
         GitHubGraphQLClient.from_environment()
 
 
-def test_a_pull_request_page_emits_only_pull_request_rows() -> None:
-    """A PR page must not emit `issues` rows with empty children.
+def test_a_pull_request_page_emits_a_complete_issue_row_too() -> None:
+    """D3: a PR *is* an issue, and the PR node carries its own labels.
 
-    PR nodes carry no labels/assignees/reactions (the issues resource owns those,
-    D3), so `issue_row` on a PR node yields `labels_total_count: None, labels: []`.
-    Emitted next to the real issue row, a merge would blank the good values — a
-    silent corruption rather than a visible error.
+    The risk this guards: if the PR query ever stops requesting `labels`, the
+    issue row built here becomes `labels_total_count: None, labels: []`, and a
+    `merge` write disposition would blank the good rows loaded by the issues
+    resource. Completeness of the row is the property under test.
     """
     page = json.loads((FIXTURES / "search_page_pr.json").read_text(encoding="utf-8"))
     payload = {
@@ -516,8 +516,10 @@ def test_a_pull_request_page_emits_only_pull_request_rows() -> None:
         }
     }
     issues, pull_requests = normalize.split_page(payload, "pull_requests")
-    assert issues == [], "an issues row from a PR page would overwrite real labels"
     assert len(pull_requests) == 1
+    assert len(issues) == 1
+    assert issues[0]["labels"], "an issue row from a PR page must keep its labels"
+    assert issues[0]["labels_total_count"] is not None
 
 
 def test_an_issue_row_on_a_pr_node_would_be_incomplete() -> None:

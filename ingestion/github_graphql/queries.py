@@ -17,20 +17,24 @@ from __future__ import annotations
 
 import re
 
-SEARCH_PAGE_SIZE = 100
+#: Page size for **both** connections. Measured (2026-11-28, apache/airflow),
+#: because GitHub times a query out with 504 and the failure looks like flakiness:
+#:
+#:   issues, page 100 + 4 nested lists -> 6.5 s early, **38 s at page 11**, 504 at
+#:                                        page 49 of a live run: compute limit.
+#:   issues, page  50 + 4 nested lists -> mean 3.7 s, max 4.8 s, cost 2, stable.
+#:   pullRequests, page 100 + 5 lists  -> 7 s early, 9-24 s deep, 504 at page 16.
+#:   pullRequests, page  50 + 2 lists  -> mean 4.4 s, max 8.2 s, cost 1.
+#:
+#: Page size, not field count, was the fix for `issues`: at 50 the full list set
+#: is kept, so no data is traded away for speed.
+SEARCH_PAGE_SIZE = 50
 COMMENTS_INLINE = 30
 REVIEWS_INLINE = 20
 WIDE_LIST_CAP = 100
 
-#: The `pullRequests` connection is a much heavier query than `issues`, and its
-#: cost is measured, not guessed (2026-11-28, apache/airflow):
-#:
-#:   page 100 + 5 nested lists -> 7 s at page 1, 9-24 s deep, and **504 Gateway
-#:   Timeout** after ~15 pages: GitHub's per-query compute limit, hit repeatedly;
-#:   page  50 + 2 nested lists -> mean 4.4 s, max 8.2 s, 12/12 pages, cost 1.
-#:
-#: The dropped lists are not lost data: `repository.issues` covers every pull
-#: request (D3), so PR labels/assignees/reactions land through that resource.
+#: `pullRequests` nests five connections per node and is the heaviest query; it
+#: keeps 50 items but narrower inline windows.
 PR_PAGE_SIZE = 50
 PR_COMMENTS_INLINE = 20
 PR_REVIEWS_INLINE = 10
@@ -240,6 +244,18 @@ query PullRequests($owner: String!, $name: String!, $after: String) {{
           totalCount
           pageInfo {{ hasNextPage }}
           nodes {{ databaseId bodyText createdAt updatedAt author {{ login }} }}
+        }}
+        reactions(first: {WIDE_LIST_CAP}) {{
+          totalCount
+          nodes {{ content createdAt user {{ login }} }}
+        }}
+        labels(first: {WIDE_LIST_CAP}) {{
+          totalCount
+          nodes {{ name color description }}
+        }}
+        assignees(first: {WIDE_LIST_CAP}) {{
+          totalCount
+          nodes {{ login name }}
         }}
         reviews(first: {PR_REVIEWS_INLINE}) {{
           totalCount
