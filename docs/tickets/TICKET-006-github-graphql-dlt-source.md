@@ -400,6 +400,14 @@ under three hours — the API's compute budget, not the loader.
    PR-derived issue row keeps its labels and counts, which is what would break if
    the lists were ever dropped again.
 
+6. **A sustained 502 killed the run again at `issues` page ~100.** The retry
+   policy was the defect: 8 attempts with capped backoff covers only ~4 minutes,
+   and GitHub was unavailable for longer than that. The budget is now **time**
+   (30 minutes per page) instead of an attempt count, because throwing away a
+   three-hour load over a five-minute outage is the wrong trade. Two tests pin
+   it: twelve consecutive 502s must not end the load, and a zero budget must
+   still fail visibly.
+
 ### 2026-11-28 — the redundant schema grant, removed
 
 - `GRANT USAGE ON SCHEMA github_raw.github_graphql TO ROLE data_engineer` was run
