@@ -182,11 +182,33 @@ def test_paging_uses_a_cursor_not_an_offset() -> None:
 
 
 def test_the_inline_windows_match_the_measured_cost() -> None:
-    """D6/D7: 30 comments and 20 reviews inline is the 5-point page."""
+    """D6/D7: `issues` uses 30 comments / 20 reviews at page 100 (5 points);
+    `pullRequests` must be lighter (50 items, 20/10) or GitHub answers 504."""
+    assert queries.SEARCH_PAGE_SIZE == 100
     assert queries.COMMENTS_INLINE == 30
     assert queries.REVIEWS_INLINE == 20
     assert f"comments(first: {queries.COMMENTS_INLINE})" in QUERY
     assert f"reviews(first: {queries.REVIEWS_INLINE})" in QUERY
+
+    pr = queries.PULL_REQUESTS_QUERY
+    assert queries.PR_PAGE_SIZE == 50, "page 100 timed out (504) at ~15 pages"
+    assert f"pullRequests(first: {queries.PR_PAGE_SIZE}" in pr
+    assert f"comments(first: {queries.PR_COMMENTS_INLINE})" in pr
+    assert f"reviews(first: {queries.PR_REVIEWS_INLINE})" in pr
+
+
+def test_the_pull_request_query_omits_lists_the_issues_query_already_covers() -> None:
+    """D3: `repository.issues` includes every PR, so PR labels/assignees/reactions
+    land through that resource. Keeping them on both would double the cost and
+    push the pullRequests query past GitHub's compute limit."""
+    pr_fields = queries.selected_fields(queries.PULL_REQUESTS_QUERY)
+    for field in ("labels", "assignees", "reactions"):
+        assert field not in pr_fields, f"{field} should only come from the issues query"
+    issue_fields = queries.selected_fields(queries.ISSUES_QUERY)
+    for field in ("labels", "assignees", "reactions"):
+        assert field in issue_fields, f"{field} must be present on the issues query"
+    for field in queries.PULL_REQUEST_FIELDS:
+        assert field in pr_fields, field
 
 
 @pytest.mark.parametrize("kind", sorted(PAGES))

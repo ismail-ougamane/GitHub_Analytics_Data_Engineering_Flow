@@ -22,6 +22,19 @@ COMMENTS_INLINE = 30
 REVIEWS_INLINE = 20
 WIDE_LIST_CAP = 100
 
+#: The `pullRequests` connection is a much heavier query than `issues`, and its
+#: cost is measured, not guessed (2026-11-28, apache/airflow):
+#:
+#:   page 100 + 5 nested lists -> 7 s at page 1, 9-24 s deep, and **504 Gateway
+#:   Timeout** after ~15 pages: GitHub's per-query compute limit, hit repeatedly;
+#:   page  50 + 2 nested lists -> mean 4.4 s, max 8.2 s, 12/12 pages, cost 1.
+#:
+#: The dropped lists are not lost data: `repository.issues` covers every pull
+#: request (D3), so PR labels/assignees/reactions land through that resource.
+PR_PAGE_SIZE = 50
+PR_COMMENTS_INLINE = 20
+PR_REVIEWS_INLINE = 10
+
 #: Field and alias names the pipeline expects on every search node.
 ISSUE_FIELDS = (
     "__typename",
@@ -199,7 +212,7 @@ PULL_REQUESTS_QUERY = f"""
 query PullRequests($owner: String!, $name: String!, $after: String) {{
   rateLimit {{ cost remaining resetAt }}
   repository(owner: $owner, name: $name) {{
-    pullRequests(first: {SEARCH_PAGE_SIZE}, after: $after, orderBy: {{field: UPDATED_AT, direction: ASC}}) {{
+    pullRequests(first: {PR_PAGE_SIZE}, after: $after, orderBy: {{field: UPDATED_AT, direction: ASC}}) {{
       totalCount
       pageInfo {{ hasNextPage endCursor }}
       nodes {{
@@ -223,24 +236,12 @@ query PullRequests($owner: String!, $name: String!, $after: String) {{
         additions
         deletions
         changedFiles
-        comments(first: {COMMENTS_INLINE}) {{
+        comments(first: {PR_COMMENTS_INLINE}) {{
           totalCount
           pageInfo {{ hasNextPage }}
           nodes {{ databaseId bodyText createdAt updatedAt author {{ login }} }}
         }}
-        reactions(first: {WIDE_LIST_CAP}) {{
-          totalCount
-          nodes {{ content createdAt user {{ login }} }}
-        }}
-        labels(first: {WIDE_LIST_CAP}) {{
-          totalCount
-          nodes {{ name color description }}
-        }}
-        assignees(first: {WIDE_LIST_CAP}) {{
-          totalCount
-          nodes {{ login name }}
-        }}
-        reviews(first: {REVIEWS_INLINE}) {{
+        reviews(first: {PR_REVIEWS_INLINE}) {{
           totalCount
           pageInfo {{ hasNextPage }}
           nodes {{ databaseId state bodyText submittedAt author {{ login }} }}

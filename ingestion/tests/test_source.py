@@ -496,6 +496,42 @@ def test_the_client_refuses_to_invent_a_token(monkeypatch) -> None:
         GitHubGraphQLClient.from_environment()
 
 
+def test_a_pull_request_page_emits_only_pull_request_rows() -> None:
+    """A PR page must not emit `issues` rows with empty children.
+
+    PR nodes carry no labels/assignees/reactions (the issues resource owns those,
+    D3), so `issue_row` on a PR node yields `labels_total_count: None, labels: []`.
+    Emitted next to the real issue row, a merge would blank the good values — a
+    silent corruption rather than a visible error.
+    """
+    page = json.loads((FIXTURES / "search_page_pr.json").read_text(encoding="utf-8"))
+    payload = {
+        "data": {
+            "repository": {
+                "pullRequests": {
+                    "nodes": page["data"]["search"]["nodes"],
+                    "totalCount": 1,
+                }
+            }
+        }
+    }
+    issues, pull_requests = normalize.split_page(payload, "pull_requests")
+    assert issues == [], "an issues row from a PR page would overwrite real labels"
+    assert len(pull_requests) == 1
+
+
+def test_an_issue_row_on_a_pr_node_would_be_incomplete() -> None:
+    """Documents *why* the rule above exists, instead of only asserting it."""
+    page = json.loads((FIXTURES / "search_page_pr.json").read_text(encoding="utf-8"))
+    node = page["data"]["search"]["nodes"][0]
+    pr_only = {
+        k: v for k, v in node.items() if k not in ("labels", "reactions", "assignees")
+    }
+    row = normalize.issue_row(pr_only)
+    assert row["labels"] == []
+    assert row["labels_total_count"] is None
+
+
 def test_the_connection_field_names_match_the_api() -> None:
     """GitHub returns `repository.pullRequests`, not `pull_requests`.
 
