@@ -169,6 +169,23 @@ def split_page(
     return issues, pull_requests
 
 
+def top_up_comments(row: dict[str, Any], extra: list[dict[str, Any]]) -> None:
+    """Record that comments were completed by fan-out (D7).
+
+    Kept as a separate, explicit counter rather than recomputing totals: the
+    point of the column is that a consumer can tell an inline page from a
+    completed list without re-deriving it from GitHub's metadata.
+    """
+    row["comments_fetched_by_fan_out"] = len(extra)
+    row["comments_complete"] = True
+
+
+def top_up_reviews(row: dict[str, Any], extra: list[dict[str, Any]]) -> None:
+    """Same contract as `top_up_comments`, for reviews."""
+    row["reviews_fetched_by_fan_out"] = len(extra)
+    row["reviews_complete"] = True
+
+
 def connection_of(payload: dict[str, Any], kind: str) -> dict[str, Any]:
     """The connection object inside a response.
 

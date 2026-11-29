@@ -24,6 +24,7 @@ import dlt
 
 from github_graphql import normalize
 from github_graphql.client import GitHubGraphQLClient, GraphQLClient
+from github_graphql.normalize import top_up_comments, top_up_reviews
 
 DEFAULT_REPO = "apache/airflow"
 
@@ -40,7 +41,21 @@ def _pages(
 def _issue_rows(client: GraphQLClient, repo_slug: str) -> Iterator[dict[str, Any]]:
     for payload in _pages(client, "issues", repo_slug):
         issues, _ = normalize.split_page(payload, "issues")
-        yield from issues
+        for row in issues:
+            # D7: the inline comment window is deliberately small (GitHub's node
+            # budget, not laziness), so anything beyond it is fetched here, one
+            # item at a time. `comments_total_count` on the row says how many the
+            # issue really has, so a consumer can always tell.
+            total = row.get("comments_total_count")
+            inline = len(row.get("comments") or [])
+            if total is not None and total > inline:
+                extra = list(
+                    client.detail_comments(repo_slug, row["number"], skip=inline)
+                )
+                if extra:
+                    row["comments"] = list(row.get("comments") or []) + extra
+                    top_up_comments(row, extra)
+            yield row
 
 
 def _pull_request_rows(
@@ -48,7 +63,17 @@ def _pull_request_rows(
 ) -> Iterator[dict[str, Any]]:
     for payload in _pages(client, "pull_requests", repo_slug):
         _, pull_requests = normalize.split_page(payload, "pull_requests")
-        yield from pull_requests
+        for row in pull_requests:
+            total = row.get("reviews_total_count")
+            inline = len(row.get("reviews") or [])
+            if total is not None and total > inline:
+                extra = list(
+                    client.detail_reviews(repo_slug, row["number"], skip=inline)
+                )
+                if extra:
+                    row["reviews"] = list(row.get("reviews") or []) + extra
+                    top_up_reviews(row, extra)
+            yield row
 
 
 @dlt.source(name="github_graphql")

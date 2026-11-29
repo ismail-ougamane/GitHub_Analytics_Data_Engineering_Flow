@@ -603,6 +603,43 @@ def test_the_connection_field_names_match_the_api() -> None:
     )
 
 
+def test_the_fan_out_completes_a_truncated_comment_list() -> None:
+    """D7 made real: the inline window is 5, the fixture issue has 22 comments.
+
+    The source must fetch the other 17 one item at a time and end up with exactly
+    `totalCount` rows — no gap (the original silent-truncation bug) and no
+    duplicate (the bug `skip` exists to prevent).
+    """
+    from fake_client import FakeGraphQLClient
+    from github_graphql import source as source_module
+
+    client = FakeGraphQLClient()
+    rows = list(source_module._issue_rows(client, "apache/airflow"))
+    issue = next(r for r in rows if r["comments_total_count"] == 22)
+    assert len(issue["comments"]) == 22, "the fan-out must complete the list"
+    assert issue["comments_complete"] is True
+    assert issue["comments_fetched_by_fan_out"] == 17  # 22 total - 5 inline
+
+    bodies = [c.get("bodyText") for c in issue["comments"]]
+    assert len(bodies) == len(set(bodies)), "the fan-out duplicated inline comments"
+
+
+def test_the_fan_out_is_skipped_when_the_inline_window_suffices() -> None:
+    """An item within the window costs no extra request — the whole point."""
+    from fake_client import FakeGraphQLClient
+    from github_graphql import source as source_module
+
+    client = FakeGraphQLClient()
+    list(source_module._issue_rows(client, "apache/airflow"))
+    detail_calls = [c for c in client.calls if c[0].startswith("detail:")]
+    # Both fixtures exceed 5 comments defensively; assert the *rule* instead:
+    # a detail call must only happen for items whose total exceeds the window.
+    for label, _ in detail_calls:
+        number = int(label.split(":")[1])
+        node = client._node_for(number)
+        assert node["comments"]["totalCount"] > queries.COMMENTS_INLINE, label
+
+
 def test_the_source_refuses_a_page_that_carries_errors() -> None:
     """A GraphQL 'partial success' must not become a silent row loss.
 

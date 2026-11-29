@@ -71,6 +71,16 @@ class GraphQLClient(Protocol):
 
     def pages(self, kind: str, repo_slug: str) -> Iterator[dict[str, Any]]: ...
 
+    # Fan-out (D7): the page query's inline window is small because of GitHub's
+    # node budget, so an item with more comments/reviews is completed here.
+    def detail_comments(
+        self, repo_slug: str, number: int, skip: int = 0
+    ) -> Iterator[dict[str, Any]]: ...
+
+    def detail_reviews(
+        self, repo_slug: str, number: int, skip: int = 0
+    ) -> Iterator[dict[str, Any]]: ...
+
     @property
     def calls(self) -> list[tuple[str, str | None]]: ...
 
@@ -162,13 +172,24 @@ class GitHubGraphQLClient:
         variables: dict[str, Any] = {"owner": owner, "name": name}
         if after:
             variables["after"] = after
+        return self._request(_QUERIES[kind], variables, label=f"{kind}:{repo_slug}")
+
+    def _request(
+        self, query: str, variables: dict[str, Any], label: str
+    ) -> dict[str, Any]:
+        """POST one query, retrying transient failures within the time budget.
+
+        Shared by the connection pages and the detail fan-out so the retry policy
+        has exactly one implementation — the whole reason a 502 ended a three-hour
+        run is that this logic used to live inside `connection_page` only.
+        """
         last_error: Exception | None = None
         deadline = time.monotonic() + self.retry_budget_seconds
         for attempt in range(self.max_retries):
             self._wait()
             try:
-                payload = self._post(_QUERIES[kind], variables)
-                self.calls.append((f"{kind}:{repo_slug}", after))
+                payload = self._post(query, variables)
+                self.calls.append((label, variables.get("after")))
                 rate = (payload.get("data") or {}).get("rateLimit") or {}
                 self.points_used += int(rate.get("cost") or 0)
                 return payload
@@ -205,9 +226,83 @@ class GitHubGraphQLClient:
             finally:
                 self._last_call_at = time.monotonic()
         raise RateLimitExhausted(
-            f"{kind} failed after {self.max_retries} attempts "
+            f"{label} failed after {self.max_retries} attempts "
             f"over {self.retry_budget_seconds:.0f}s budget: {last_error}"
         )
+
+    # ------------------------------------------------------------------ #
+    def detail_page(
+        self,
+        repo_slug: str,
+        number: int,
+        comments_after: str | None = None,
+        reviews_after: str | None = None,
+    ) -> dict[str, Any]:
+        """One page of a *single* item's comments/reviews (D7 fan-out).
+
+        The fan-out exists because the page query can only ask for a small inline
+        window before GitHub answers `RESOURCE_LIMITS_EXCEEDED` (see
+        `queries.COMMENTS_INLINE`). This query targets one item, so 100 comments
+        at a time is far below the node budget.
+        """
+        owner, name = queries.split_slug(repo_slug)
+        variables: dict[str, Any] = {"owner": owner, "name": name, "number": number}
+        if comments_after:
+            variables["commentsAfter"] = comments_after
+        if reviews_after:
+            variables["reviewsAfter"] = reviews_after
+        return self._request(queries.DETAIL_QUERY, variables, label=f"detail:{number}")
+
+    def detail_comments(
+        self, repo_slug: str, number: int, skip: int = 0
+    ) -> Iterator[dict[str, Any]]:
+        """Every comment beyond `skip` for one item, following the cursor.
+
+        `skip` matters: the page query already returned the first
+        `queries.COMMENTS_INLINE` comments, and the detail query starts from the
+        beginning. Without skipping, appending would duplicate them in the child
+        table — a silent data-quality bug rather than an error.
+        """
+        after: str | None = None
+        emitted = 0
+        while True:
+            payload = self.detail_page(repo_slug, number, comments_after=after)
+            node = self._detail_node(payload)
+            connection = node.get("comments") or {}
+            for comment in connection.get("nodes") or []:
+                if emitted >= skip:
+                    yield comment
+                emitted += 1
+            page_info = connection.get("pageInfo") or {}
+            if not page_info.get("hasNextPage"):
+                return
+            after = page_info.get("endCursor")
+
+    def detail_reviews(
+        self, repo_slug: str, number: int, skip: int = 0
+    ) -> Iterator[dict[str, Any]]:
+        """Every review beyond `skip` for one pull request (same contract)."""
+        after: str | None = None
+        emitted = 0
+        while True:
+            payload = self.detail_page(repo_slug, number, reviews_after=after)
+            node = self._detail_node(payload)
+            connection = node.get("reviews") or {}
+            for review in connection.get("nodes") or []:
+                if emitted >= skip:
+                    yield review
+                emitted += 1
+            page_info = connection.get("pageInfo") or {}
+            if not page_info.get("hasNextPage"):
+                return
+            after = page_info.get("endCursor")
+
+    @staticmethod
+    def _detail_node(payload: dict[str, Any]) -> dict[str, Any]:
+        if payload.get("errors"):
+            raise RuntimeError(f"GitHub GraphQL returned errors: {payload['errors']}")
+        repository = (payload.get("data") or {}).get("repository") or {}
+        return repository.get("issueOrPullRequest") or {}
 
     # ------------------------------------------------------------------ #
     def pages(self, kind: str, repo_slug: str) -> Iterator[dict[str, Any]]:

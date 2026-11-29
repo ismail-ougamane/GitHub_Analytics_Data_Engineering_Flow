@@ -188,13 +188,17 @@ def test_paging_uses_a_cursor_not_an_offset() -> None:
 
 
 def test_the_inline_windows_match_the_measured_cost() -> None:
-    """Both queries run at page 50; the PR query uses narrower inline windows.
+    """`COMMENTS_INLINE` is small on purpose: GitHub's node budget.
 
-    Measured means: issues 3.7 s (cost 2), pullRequests 6.9 s (cost 3) — both
-    stable for 12+ pages, neither near the 504 timeout.
+    At 30 comments × 50 issues, page 153 of a live run returned
+    `RESOURCE_LIMITS_EXCEEDED` (a partial response with every comment body
+    nulled). The rest is fetched per item by the fan-out, which cannot hit the
+    budget because it asks about one item at a time.
     """
     assert queries.SEARCH_PAGE_SIZE == 50
-    assert queries.COMMENTS_INLINE == 30
+    assert queries.COMMENTS_INLINE == 5, (
+        "30 inline comments × 50 issues hit the node budget"
+    )
     assert queries.REVIEWS_INLINE == 20
     assert f"comments(first: {queries.COMMENTS_INLINE})" in QUERY
     assert f"reviews(first: {queries.REVIEWS_INLINE})" in QUERY

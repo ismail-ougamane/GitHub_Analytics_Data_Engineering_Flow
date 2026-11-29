@@ -12,6 +12,7 @@ import json
 import pathlib
 from typing import Any
 
+from github_graphql import queries
 from github_graphql.client import GitHubGraphQLClient
 
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures"
@@ -55,6 +56,31 @@ class FakeGraphQLClient(GitHubGraphQLClient):
             for kind in ("issues", "pull_requests")
         }
 
+    def _node_for(self, number: int) -> dict[str, Any]:
+        for pages in self._pages.values():
+            for page in pages:
+                for node in page["data"]["search"]["nodes"]:
+                    if node.get("number") == number:
+                        return node
+        return {}
+
+    def detail_comments(self, repo_slug: str, number: int, skip: int = 0):
+        """Replays the fixture's comments, honouring `skip`.
+
+        The fake serves the *same* list the page query carries, as the real API
+        does (the detail query starts at comment 0 regardless of the inline
+        window). A `skip` bug therefore shows up here as duplicated child rows,
+        not only in production.
+        """
+        connection = self._node_for(number).get("comments") or {}
+        for comment in list(connection.get("nodes") or [])[skip:]:
+            yield comment
+
+    def detail_reviews(self, repo_slug: str, number: int, skip: int = 0):
+        connection = self._node_for(number).get("reviews") or {}
+        for review in list(connection.get("nodes") or [])[skip:]:
+            yield review
+
     @staticmethod
     def _as_connection(payload: dict[str, Any], kind: str) -> dict[str, Any]:
         """Re-home a captured `search` page under `data.repository.<camelField>`."""
@@ -83,6 +109,15 @@ class FakeGraphQLClient(GitHubGraphQLClient):
             # Exhausted: an honest empty page, exactly as the API would end.
             return empty_page(kind)
         page = self._as_connection(pages[index], kind)
+        # The fixtures were captured with a 30-comment window; production asks for
+        # `queries.COMMENTS_INLINE`. Truncating here is what makes the page a real
+        # page: without it `totalCount == len(nodes)` always, the fan-out never
+        # fires, and the very bug this test exists for cannot be observed.
+        for node in page["data"]["repository"][field]["nodes"]:
+            comments = node.get("comments")
+            if comments and len(comments.get("nodes") or []) > queries.COMMENTS_INLINE:
+                comments["nodes"] = comments["nodes"][: queries.COMMENTS_INLINE]
+                comments["pageInfo"] = {"hasNextPage": True}
         page["data"]["repository"][field]["pageInfo"] = {
             "hasNextPage": index + 1 < len(pages),
             "endCursor": f"cursor-{index}",

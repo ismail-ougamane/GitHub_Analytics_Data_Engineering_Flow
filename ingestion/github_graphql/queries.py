@@ -17,26 +17,37 @@ from __future__ import annotations
 
 import re
 
-#: Page size for **both** connections. Measured (2026-11-28, apache/airflow),
-#: because GitHub times a query out with 504 and the failure looks like flakiness:
+#: Page size for **both** connections. Measured (2026-11-28, apache/airflow).
 #:
-#:   issues, page 100 + 4 nested lists -> 6.5 s early, **38 s at page 11**, 504 at
-#:                                        page 49 of a live run: compute limit.
-#:   issues, page  50 + 4 nested lists -> mean 3.7 s, max 4.8 s, cost 2, stable.
-#:   pullRequests, page 100 + 5 lists  -> 7 s early, 9-24 s deep, 504 at page 16.
-#:   pullRequests, page  50 + 2 lists  -> mean 4.4 s, max 8.2 s, cost 1.
+#: Two separate GitHub limits were hit while loading the full history, and both
+#: were fixed by *reducing what one request asks for*:
 #:
-#: Page size, not field count, was the fix for `issues`: at 50 the full list set
-#: is kept, so no data is traded away for speed.
+#:   1. **Compute timeout (504)** — unrelated to the 1 000-result search cap.
+#:      issues at page 100 → 6.5 s early, 38 s at page 11, 504 by page 49.
+#:      At page 50 → 3.7 s mean, stable. Same for pullRequests (7 s → 6.9 s).
+#:   2. **`RESOURCE_LIMITS_EXCEEDED`** — a *partial* response where GitHub nulls
+#:      every `comments.nodes[].bodyText` past a node budget. It struck at issues
+#:      page 153, and it is a function of nodes-per-query: 50 issues × 30
+#:      comments × nested author objects. Comment *volume* there was ordinary
+#:      (worst single issue: 77), so the fix is a smaller inline window, not a
+#:      smaller page.
+#:
+#: Hence: 50 items per page, and the comment window small enough that a page can
+#: never approach the node budget. Anything beyond `COMMENTS_INLINE` is fetched
+#: by the fan-out query (`DETAIL_QUERY`), which pages a *single* item and so
+#: cannot hit the limit. `comments_total_count` on the parent row records the
+#: real total, so the truncation is never silent (D7).
 SEARCH_PAGE_SIZE = 50
-COMMENTS_INLINE = 30
+COMMENTS_INLINE = 5
 REVIEWS_INLINE = 20
 WIDE_LIST_CAP = 100
 
 #: `pullRequests` nests five connections per node and is the heaviest query; it
-#: keeps 50 items but narrower inline windows.
+#: keeps 50 items but the same small comment window, for the same node-budget
+#: reason (`RESOURCE_LIMITS_EXCEEDED` at issues page 153). Reviews stay wider
+#: because a review is a single row with no nested author list beyond `login`.
 PR_PAGE_SIZE = 50
-PR_COMMENTS_INLINE = 20
+PR_COMMENTS_INLINE = COMMENTS_INLINE
 PR_REVIEWS_INLINE = 10
 
 #: Field and alias names the pipeline expects on every search node.
