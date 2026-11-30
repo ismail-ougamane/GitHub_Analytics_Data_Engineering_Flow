@@ -408,6 +408,29 @@ under three hours — the API's compute budget, not the loader.
    it: twelve consecutive 502s must not end the load, and a zero budget must
    still fail visibly.
 
+7. **`RESOURCE_LIMITS_EXCEEDED` at `issues` page 153.** A *partial* response:
+   `data` present, every `comments.nodes[].bodyText` nulled, plus an `errors`
+   array. The source raised rather than loading the holes — D7's guard doing its
+   job. Comment volume there was ordinary (worst single issue: 77), so the cause
+   is nodes-per-query (50 issues × 30 comments × nested authors), not comment
+   count. `COMMENTS_INLINE` 30 → **5**, with the remainder fetched per item.
+
+8. **The fan-out was never wired.** `DETAIL_QUERY` existed and was tested as
+   *text*, but no code called it: the source silently assumed the inline window
+   was always enough. Fixed, and `skip` added because the detail query starts at
+   comment 0 — without it the child table gets duplicates rather than an error.
+
+9. **Serial fan-out made the load take ~21 hours.** One request per item, each
+   throttled: an issues page took **285 s**. Batching by GraphQL **alias** (20
+   items per request) measured **7 real issues in 1.7 s at cost 1**; live
+   throughput went from 285 s/page to ~9–14 s/page.
+
+10. **The progress wrapper broke twice, both times at runtime only.** `run.py`'s
+    `StreamingClient` enumerated the client's methods by hand, so
+    `detail_comments` and then `batched_comments` each ended a full load with
+    `AttributeError`. It now delegates through `__getattr__`, and a test reads
+    `run.py` and requires that generic delegation.
+
 ### 2026-11-28 — the redundant schema grant, removed
 
 - `GRANT USAGE ON SCHEMA github_raw.github_graphql TO ROLE data_engineer` was run
