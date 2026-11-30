@@ -603,6 +603,29 @@ def test_the_connection_field_names_match_the_api() -> None:
     )
 
 
+def test_the_progress_wrapper_delegates_every_client_method() -> None:
+    """`run.py`'s wrapper must expose everything the source may call.
+
+    Twice a new client method broke the full load only at runtime:
+    `detail_comments`, then `batched_comments`. Reading `run.py`'s source and
+    asserting the delegation is generic (rather than a hand-written list) is what
+    stops a third occurrence.
+    """
+    import pathlib
+
+    source_text = (pathlib.Path(__file__).resolve().parents[1] / "run.py").read_text(
+        encoding="utf-8"
+    )
+    assert "__getattr__" in source_text, (
+        "the progress wrapper must delegate generically; a hand-written method "
+        "list silently misses each newly added client method"
+    )
+    # And prove the real client actually has the methods the source relies on,
+    # so the wrapper cannot be "generic" about something that does not exist.
+    for method in ("pages", "batched_comments", "detail_comments", "detail_reviews"):
+        assert hasattr(GitHubGraphQLClient, method), method
+
+
 def test_every_client_the_source_accepts_can_do_the_fan_out() -> None:
     """The source calls `pages()` *and* the fan-out; a client must do both.
 

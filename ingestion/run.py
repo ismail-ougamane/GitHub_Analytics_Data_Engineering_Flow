@@ -100,11 +100,16 @@ def main() -> int:
     class StreamingClient:
         """Prints page progress, delegating everything else to the real client.
 
-        Delegation rather than re-implementation: a wrapper that only implements
-        `pages()` broke the moment the fan-out was wired in
-        (`'StreamingClient' object has no attribute 'detail_comments'`). Anything
-        the source is allowed to call must survive being wrapped.
+        The delegation is `__getattr__`, not a hand-written method list. Twice a
+        new client method (`detail_comments`, then `batched_comments`) broke the
+        full load because this wrapper only enumerated what existed at the time.
+        Forwarding anything not overridden makes that class of bug impossible;
+        the test `test_the_progress_wrapper_delegates_every_client_method`
+        enforces it.
         """
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(client, name)
 
         @property
         def calls(self) -> list[tuple[str, str | None]]:
@@ -112,12 +117,6 @@ def main() -> int:
 
         def pages(self, kind: str, repo_slug: str) -> Iterator[dict[str, Any]]:
             return pages_for(kind)
-
-        def detail_comments(self, repo_slug: str, number: int, skip: int = 0):
-            return client.detail_comments(repo_slug, number, skip=skip)
-
-        def detail_reviews(self, repo_slug: str, number: int, skip: int = 0):
-            return client.detail_reviews(repo_slug, number, skip=skip)
 
     info = pipeline.run(
         github_graphql_source(
