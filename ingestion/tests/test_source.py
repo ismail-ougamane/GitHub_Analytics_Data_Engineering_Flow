@@ -621,6 +621,34 @@ def test_every_client_the_source_accepts_can_do_the_fan_out() -> None:
         assert callable(getattr(fake, name)), f"the fake must implement {name}"
 
 
+def test_the_fan_out_is_batched_not_one_request_per_item() -> None:
+    """A serial fan-out made a page take 285 s (~21 h for the full history).
+
+    Aliasing items into one query is what makes the load finish. The fake records
+    call labels, so the number of `fanout` requests is the thing under test — not
+    merely that the data arrived.
+    """
+    from fake_client import FakeGraphQLClient
+    from github_graphql import source as source_module
+
+    client = FakeGraphQLClient()
+    rows = list(source_module._issue_rows(client, "apache/airflow"))
+    fanout_calls = [c for c in client.calls if c[0] == "fanout"]
+    incomplete = [
+        r
+        for r in rows
+        if (r.get("comments_total_count") or 0) > len(r.get("comments") or [])
+    ]
+    assert rows, "the fixture must yield rows"
+    assert not incomplete, "every row should be completed"
+    # One batch per page, not one per item. Two fixture pages therefore cost at
+    # most two batched requests; a serial fan-out would cost one per incomplete
+    # item and is what made a real page take 285 s.
+    assert len(fanout_calls) <= 2, (
+        f"expected at most one batch per page, got {len(fanout_calls)}"
+    )
+
+
 def test_the_fan_out_completes_a_truncated_comment_list() -> None:
     """D7 made real: the inline window is 5, the fixture issue has 22 comments.
 

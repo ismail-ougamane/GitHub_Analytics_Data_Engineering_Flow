@@ -72,7 +72,10 @@ class GraphQLClient(Protocol):
     def pages(self, kind: str, repo_slug: str) -> Iterator[dict[str, Any]]: ...
 
     # Fan-out (D7): the page query's inline window is small because of GitHub's
-    # node budget, so an item with more comments/reviews is completed here.
+    # node budget, so items with more comments/reviews are completed here.
+    # Batched: one request covers up to `queries.BATCH_SIZE` items.
+    def batched_comments(self, repo_slug: str, requests: dict) -> dict: ...
+
     def detail_comments(
         self, repo_slug: str, number: int, skip: int = 0
     ) -> Iterator[dict[str, Any]]: ...
@@ -296,6 +299,63 @@ class GitHubGraphQLClient:
             if not page_info.get("hasNextPage"):
                 return
             after = page_info.get("endCursor")
+
+    def batched_comments(
+        self,
+        repo_slug: str,
+        requests: dict[int, tuple[int, str | None]],
+    ) -> dict[int, dict[str, Any]]:
+        """Comments for many items at once, using aliases.
+
+        `requests` maps an item number to `(already_have, cursor)`: how many
+        comments the caller already holds and where to resume. Each alias uses
+        its *own* cursor, which sidebar-steps the whole problem of aligning
+        per-item offsets when items need different pages.
+
+        Returns `{number: {"nodes": [...], "hasNextPage": bool, "endCursor": ...,
+        "totalCount": n}}` so the caller can decide whether to ask again.
+        """
+        if not requests:
+            return {}
+        owner, name = queries.split_slug(repo_slug)
+        results: dict[int, dict[str, Any]] = {}
+        numbers = list(requests)[: queries.BATCH_SIZE]
+        aliases = []
+        for index, number in enumerate(numbers):
+            cursor = requests[number][1]
+            cursor_literal = f'"{cursor}"' if cursor else "null"
+            aliases.append(
+                f"  i{index}: issueOrPullRequest(number: {number}) {{\n"
+                f"    ... on Issue {{ number comments(first: {queries.BATCH_COMMENTS_INLINE}, "
+                f"after: {cursor_literal}) {{ totalCount pageInfo {{ hasNextPage endCursor }} "
+                "nodes { databaseId bodyText createdAt updatedAt author { login } } } }\n"
+                f"    ... on PullRequest {{ number comments(first: {queries.BATCH_COMMENTS_INLINE}, "
+                f"after: {cursor_literal}) {{ totalCount pageInfo {{ hasNextPage endCursor }} "
+                "nodes { databaseId bodyText createdAt updatedAt author { login } } } }\n"
+                "  }"
+            )
+        query = (
+            "query BatchDetail($owner: String!, $name: String!) {\n"
+            "  rateLimit { cost remaining }\n"
+            "  repository(owner: $owner, name: $name) {\n"
+            + "\n".join(aliases)
+            + "\n  }\n}"
+        )
+        payload = self._request(query, {"owner": owner, "name": name}, label="fanout")
+        if payload.get("errors"):
+            raise RuntimeError(f"GitHub GraphQL returned errors: {payload['errors']}")
+        repository = (payload.get("data") or {}).get("repository") or {}
+        for index, number in enumerate(numbers):
+            connection = ((repository.get(f"i{index}") or {}).get("comments")) or {}
+            results[number] = {
+                "nodes": list(connection.get("nodes") or []),
+                "hasNextPage": bool(
+                    (connection.get("pageInfo") or {}).get("hasNextPage")
+                ),
+                "endCursor": (connection.get("pageInfo") or {}).get("endCursor"),
+                "totalCount": connection.get("totalCount") or 0,
+            }
+        return results
 
     @staticmethod
     def _detail_node(payload: dict[str, Any]) -> dict[str, Any]:

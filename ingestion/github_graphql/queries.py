@@ -293,6 +293,84 @@ query SearchIssues($q: String!, $after: String) {{
 """
 
 #: Fan-out query for an item whose inline window was exceeded (D7).
+#: How many items one batched fan-out request covers, and how many comments each
+#: alias asks for.
+#:
+#: Measured (2026-11-28): a *serial* fan-out — one request per item — made an
+#: issues page take 285 s, because 50 items × (2 s throttle + latency) is
+#: sequential. Extrapolated, the full history would take ~21 hours. Batching by
+#: alias fetched 7 real issues in **1.7 s at cost 1**, which is the difference
+#: between days and hours.
+BATCH_SIZE = 20
+BATCH_COMMENTS_INLINE = 30
+
+#: A batched detail query: one alias per item, so N items cost one request.
+#:
+#: Built from `_ALIAS_TEMPLATE` at call time because GraphQL has no "for each"
+#: construct — aliases are the only way to ask about many nodes in one operation.
+_ALIAS_TEMPLATE = """
+  i{index}: issueOrPullRequest(number: {number}) {{
+    ... on Issue {{
+      number
+      comments(first: {comments}, after: {cursor}) {{
+        totalCount
+        pageInfo {{ hasNextPage endCursor }}
+        nodes {{ databaseId bodyText createdAt updatedAt author {{ login }} }}
+      }}
+    }}
+    ... on PullRequest {{
+      number
+      comments(first: {comments}, after: {cursor}) {{
+        totalCount
+        pageInfo {{ hasNextPage endCursor }}
+        nodes {{ databaseId bodyText createdAt updatedAt author {{ login }} }}
+      }}
+      reviews(first: {reviews}, after: {review_cursor}) {{
+        totalCount
+        pageInfo {{ hasNextPage endCursor }}
+        nodes {{ databaseId state bodyText submittedAt author {{ login }} }}
+      }}
+    }}
+  }}
+"""
+
+
+def batch_detail_query(
+    numbers: list[int],
+    comments: int = BATCH_COMMENTS_INLINE,
+    cursor: str | None = None,
+    reviews: int = 0,
+    review_cursor: str | None = None,
+) -> str:
+    """Build one query covering `numbers`, as `i0`, `i1`, ... aliases.
+
+    `cursor` is applied to every alias in the batch: a caller that needs each
+    item's next page issues a second batch. That keeps the shape simple — one
+    cursor per request — at the cost of grouping items by how many pages they
+    need, which is what the fan-out does.
+    """
+    cursor_literal = f'"{cursor}"' if cursor else "null"
+    review_cursor_literal = f'"{review_cursor}"' if review_cursor else "null"
+    aliases = "".join(
+        _ALIAS_TEMPLATE.format(
+            index=index,
+            number=number,
+            comments=comments,
+            cursor=cursor_literal,
+            reviews=reviews or 1,
+            review_cursor=review_cursor_literal,
+        )
+        for index, number in enumerate(numbers)
+    )
+    return (
+        "query BatchDetail($owner: String!, $name: String!) {\n"
+        "  rateLimit { cost remaining }\n"
+        "  repository(owner: $owner, name: $name) {\n"
+        f"{aliases}"
+        "  }\n}"
+    )
+
+
 DETAIL_QUERY = """
 query ItemDetail(
   $owner: String!

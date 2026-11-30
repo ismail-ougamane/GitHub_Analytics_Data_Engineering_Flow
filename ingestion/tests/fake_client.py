@@ -79,6 +79,28 @@ class FakeGraphQLClient(GitHubGraphQLClient):
         connection = self._node_for(number).get("reviews") or {}
         yield from list(connection.get("nodes") or [])[skip:]
 
+    def batched_comments(self, repo_slug: str, requests: dict):
+        """Replays the fixture's comments per item, starting at the caller's offset.
+
+        `requests` is `{number: (already_have, cursor)}`. The fake honours
+        `already_have` so a duplication bug shows up here as extra child rows.
+        """
+        results: dict[int, dict] = {}
+        # Record the request so a test can assert the fan-out is *batched* rather
+        # than one call per item: an unobserved stub cannot prove call counts.
+        self.calls.append(("fanout", None))
+        for number, (already_have, _cursor) in requests.items():
+            node = self._node_for(number)
+            connection = node.get("comments") or {}
+            everything = list(connection.get("nodes") or [])
+            results[number] = {
+                "nodes": everything[already_have:],
+                "hasNextPage": False,
+                "endCursor": None,
+                "totalCount": connection.get("totalCount") or len(everything),
+            }
+        return results
+
     @staticmethod
     def _as_connection(payload: dict[str, Any], kind: str) -> dict[str, Any]:
         """Re-home a captured `search` page under `data.repository.<camelField>`."""
