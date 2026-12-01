@@ -180,6 +180,60 @@ negative test) and exits non-zero on any violation. Rules this ticket keeps:
 `CREATE OR REPLACE` is never used, the private key never leaves
 `~/.snowflake/`, and the loader gets no `FUTURE` grants.
 
+## Load GitHub issues and pull requests
+
+The GitHub GraphQL source lives in [`ingestion/`](ingestion/) — see
+[TICKET-006](docs/tickets/TICKET-006-github-graphql-dlt-source.md).
+
+**What lands** in `github_raw.github_graphql` (owner `data_engineer`, created by
+dlt on first load):
+
+| Table | Rows per item | Notes |
+|---|---|---|
+| `issues` | 1 | every issue **and** every pull request |
+| `issues__comments`, `issues__reactions`, `issues__labels`, `issues__assignees` | n | child tables, linked by `_dlt_parent_id` |
+| `pull_requests` | 1 | merge fields and `additions`/`deletions`/`changed_files` |
+| `pull_requests__reviews` | n | child table of the PR row |
+
+Each parent also carries `<child>_total_count`, so a truncated list (reactions
+are capped at 100) is visible in the data instead of silently short.
+
+**Why two queries and not `search`:** GitHub's `search` API stops at **1 000
+reachable results** while reporting 71 822, so a "full history" through it is
+impossible and the gap is invisible. The source pages the
+`repository.issues` (15 559) and `repository.pullRequests` (56 349) connections
+instead — measured, not assumed.
+
+**Run it:**
+
+```bash
+# token from the environment only — never written to disk
+export GITHUB_TOKEN=$(gh auth token)
+export SNOWFLAKE_ACCOUNT=...            # or rely on ~/.snowflake/connections.toml
+
+# bounded smoke run: 2 pages per connection, ~1 minute
+uv run python ingestion/run.py --max-pages 2 --pipeline smoke
+
+# full history, detached, logs to /tmp/full_run.log
+./ingestion/run_full.sh
+```
+
+The load is **resumable**: dlt keeps its cursor in the destination, so an
+interrupted run continues where it stopped (`--state-section` isolates cursors).
+At the measured ~35 s/page a full history takes several hours; that is the
+GitHub API's 30-searches/minute limit, not the loader.
+
+**Prove it:**
+
+```bash
+uv run pytest ingestion/tests snowflake/tests -q   # 109 offline tests
+uv run python ingestion/tests/verify_live.py       # 14 checks against Snowflake
+```
+
+`verify_live.py` asserts the loader identity, every table's row count, four
+`_dlt_parent_id` joins **in the warehouse**, and that `data_engineer`'s grant
+set is still exactly Ticket 005's four privileges.
+
 
 
 **One phase = one feature branch = one pull request.** Each ticket gets its own

@@ -43,3 +43,4 @@ data/staging/
 .astro/*.local.yaml
 logs/
 .env
+learning

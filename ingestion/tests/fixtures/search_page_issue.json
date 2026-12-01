@@ -1,0 +1,977 @@
+{
+  "data": {
+    "rateLimit": {
+      "cost": 1,
+      "remaining": 4987,
+      "resetAt": "2026-11-28T18:11:05Z"
+    },
+    "search": {
+      "issueCount": 1,
+      "nodes": [
+        {
+          "__typename": "Issue",
+          "assignees": {
+            "nodes": [],
+            "totalCount": 0
+          },
+          "author": {
+            "login": "JeffryMAC"
+          },
+          "bodyText": "Description\nI think by now everyone knows the benefit of dark mode.\nIt would be great if Airflow will offer this open in the UI\nI believe it should be setting per user that can be controlled from the user profile.",
+          "closedAt": "2024-07-28T19:44:17Z",
+          "comments": {
+            "nodes": [
+              {
+                "author": {
+                  "login": "alxdembo"
+                },
+                "bodyText": "@mik-laj  Can I volunteer for this one?",
+                "createdAt": "2020-12-15T15:02:24Z",
+                "databaseId": 745349752,
+                "updatedAt": "2020-12-15T15:02:24Z"
+              },
+              {
+                "author": {
+                  "login": "mik-laj"
+                },
+                "bodyText": "This seems to me not to be a task that one person can do. @ryanahamilton  Can you help with this task? Do you have any expectations or suggestions?",
+                "createdAt": "2020-12-15T15:14:10Z",
+                "databaseId": 745356964,
+                "updatedAt": "2020-12-15T15:14:10Z"
+              },
+              {
+                "author": {
+                  "login": "ryanahamilton"
+                },
+                "bodyText": "This is definitely on my radar/wish list as well. With the current UI framework, there isn't a clean and clear path to implement this in a sustainable fashion. The aged Bootstrap (v3.3) dependency nested in our FAB dependency is one of the biggest limitations, whereas the latest Bootstrap versions (v5) employ CSS variables that would allow for systematic approach to theme switching. That said, I'm not ready to take this on at this time, but I'm exploring more significant UI framework changes that would definitely make this easier to accomplish.",
+                "createdAt": "2020-12-18T18:13:26Z",
+                "databaseId": 748239288,
+                "updatedAt": "2020-12-18T18:13:26Z"
+              },
+              {
+                "author": {
+                  "login": "eladkal"
+                },
+                "bodyText": "dark mode will be added as part of AIP-38 Modern Web Application",
+                "createdAt": "2021-03-08T20:55:28Z",
+                "databaseId": 793070372,
+                "updatedAt": "2021-03-08T20:55:28Z"
+              },
+              {
+                "author": {
+                  "login": "MartinUQ"
+                },
+                "bodyText": "So this is done but not in official release ? I can find it in the settings",
+                "createdAt": "2022-08-02T22:36:59Z",
+                "databaseId": 1203280397,
+                "updatedAt": "2022-08-02T22:36:59Z"
+              },
+              {
+                "author": {
+                  "login": "potiuk"
+                },
+                "bodyText": "No. The AIP is not yet complete. It is in progress and currently airflow is a mixture of old and new UI. Until it is fully converted, dark mode will not happen consistently.",
+                "createdAt": "2022-08-03T05:44:50Z",
+                "databaseId": 1203509792,
+                "updatedAt": "2022-08-03T05:44:50Z"
+              },
+              {
+                "author": {
+                  "login": "NFeruch"
+                },
+                "bodyText": "What is the status of this issue as of 10/1/2022?",
+                "createdAt": "2022-10-02T02:23:59Z",
+                "databaseId": 1264530988,
+                "updatedAt": "2022-10-02T02:23:59Z"
+              },
+              {
+                "author": {
+                  "login": "potiuk"
+                },
+                "bodyText": "I think it waits for someone to implement it. Generally if there is no comment, about it and UI does not have it, there is no change.\nBut maybe you want to help with that and provide some PRs @NFeruch if you are eager to have it ? That could speed it up. If not, then it simply has to wait for someone from the community to pick it up. We have > 2200 contributors and anyone could contribute it in forn of PR :). And you could become one of them. This is how OSS works basically.",
+                "createdAt": "2022-10-02T02:47:22Z",
+                "databaseId": 1264535518,
+                "updatedAt": "2022-10-02T02:47:22Z"
+              },
+              {
+                "author": {
+                  "login": "m-urminsky"
+                },
+                "bodyText": "Please implement this, honestly a button on the main page changing the background to a darker color and the text color to a different one is enough. You can perfect it later.",
+                "createdAt": "2022-12-20T10:40:32Z",
+                "databaseId": 1359160120,
+                "updatedAt": "2022-12-20T10:40:32Z"
+              },
+              {
+                "author": {
+                  "login": "MartinUQ"
+                },
+                "bodyText": "My eyes are hurtinggggg",
+                "createdAt": "2022-12-20T11:39:58Z",
+                "databaseId": 1359232445,
+                "updatedAt": "2022-12-20T11:39:58Z"
+              },
+              {
+                "author": {
+                  "login": "potiuk"
+                },
+                "bodyText": "Well,  maybe one of you would like to take on the task ? I t waits  for someone who knows ui to pick it up. As everything in open sources will be implemented   when someone implements it :).\nOr maybe find someone who could do it of you want it so badly? Anyone can volunteer and implement it actually so if you know someone who knows the ui frameworks and could implement it  - convince that someone to volunteer it and it is the fastest way to get it done.",
+                "createdAt": "2022-12-20T11:53:31Z",
+                "databaseId": 1359249955,
+                "updatedAt": "2022-12-20T11:54:39Z"
+              },
+              {
+                "author": {
+                  "login": "luis-chaves-visa"
+                },
+                "bodyText": "a good place for anyone that knows css: https://github.com/apache/airflow/tree/main/airflow/www/static/css\nIt's nearly 6k lines though",
+                "createdAt": "2023-02-23T17:15:32Z",
+                "databaseId": 1442143164,
+                "updatedAt": "2023-02-23T17:15:32Z"
+              },
+              {
+                "author": {
+                  "login": "djpirra"
+                },
+                "bodyText": "It would even be better if we could define themes to be applied on the UI. Would be really awesome.",
+                "createdAt": "2023-08-08T07:27:10Z",
+                "databaseId": 1669061572,
+                "updatedAt": "2023-08-08T07:27:10Z"
+              },
+              {
+                "author": {
+                  "login": "potiuk"
+                },
+                "bodyText": "It would even be better if we could define themes to be applied on the UI. Would be really awesome.\n\nYes. This feature still waits for somene to implement it.",
+                "createdAt": "2023-08-08T10:38:54Z",
+                "databaseId": 1669367607,
+                "updatedAt": "2023-08-08T10:38:54Z"
+              },
+              {
+                "author": {
+                  "login": "bengabp"
+                },
+                "bodyText": "No one has implemented it yet ???",
+                "createdAt": "2023-09-04T09:42:02Z",
+                "databaseId": 1704947965,
+                "updatedAt": "2023-09-04T09:42:02Z"
+              },
+              {
+                "author": {
+                  "login": "potiuk"
+                },
+                "bodyText": "No one has implemented it yet ???\n\nMaybe you would like to volunteer and implement it @bengabp ?\nI think this task is waiting for someone who is interested in it an will implement it.  you can also find someone who would like to implement it and contribute it. This is how it works for open-source development when you have mostly volunteers contributing. Anyone could contribute it - and finding time or someone who could contribute it is the fastest way to get something you really want.",
+                "createdAt": "2023-09-04T09:53:31Z",
+                "databaseId": 1704964722,
+                "updatedAt": "2023-09-04T09:53:31Z"
+              },
+              {
+                "author": {
+                  "login": "Andrew-Wichmann"
+                },
+                "bodyText": "I'm not sure if this goes against the philosophy / licensing of Airflow, but I would love to extend this dark mode theme idea into a broader feature set that would enable white labeling. I picked up the idea at a GrafanaLive conference where a presenter showed a dashboard where the color scheme matched the company's color scheme. I think that would be awesome in Airflow.",
+                "createdAt": "2024-01-04T21:47:37Z",
+                "databaseId": 1877804827,
+                "updatedAt": "2024-01-04T21:47:37Z"
+              },
+              {
+                "author": {
+                  "login": "potiuk"
+                },
+                "bodyText": "Yes. It could be done. No licencing or philosophy problem. It just waits for somoene who will implement it. there are always a lot of ideas, but far less number people who will to spend their time and energy (and skils) to contribute implementations of those :)",
+                "createdAt": "2024-01-04T22:02:17Z",
+                "databaseId": 1877819784,
+                "updatedAt": "2024-01-04T22:02:45Z"
+              },
+              {
+                "author": {
+                  "login": "Andrew-Wichmann"
+                },
+                "bodyText": "I hear ya'. I'm not demanding anything. I really like the software. Thank you for your time and effort",
+                "createdAt": "2024-01-07T15:34:29Z",
+                "databaseId": 1880091543,
+                "updatedAt": "2024-01-07T15:34:29Z"
+              },
+              {
+                "author": {
+                  "login": "AndrewNLauder"
+                },
+                "bodyText": "@mik-laj Can I volunteer for this one?\n\nLooks like nobody has taken a stab at this one. Are you still interested in it?",
+                "createdAt": "2024-04-12T04:43:02Z",
+                "databaseId": 2050963562,
+                "updatedAt": "2024-04-12T04:43:02Z"
+              },
+              {
+                "author": {
+                  "login": "sozelfist"
+                },
+                "bodyText": "I have checked out Apache Airflow for the dark mode feature and see that @YounHS implemented the feature. The PR was merged 7hr ago, I love the new feature and will give it a try right now. Thank @YounHS for bringing the great feature to Apache Airflow.",
+                "createdAt": "2024-06-27T01:58:34Z",
+                "databaseId": 2192908378,
+                "updatedAt": "2024-06-27T01:58:34Z"
+              },
+              {
+                "author": {
+                  "login": "jscheffl"
+                },
+                "bodyText": "Closing as fixed in #39355 (even though the current implementation is marked experimental)",
+                "createdAt": "2024-07-28T19:44:18Z",
+                "databaseId": 2254624418,
+                "updatedAt": "2024-07-28T19:44:18Z"
+              }
+            ],
+            "pageInfo": {
+              "hasNextPage": false
+            },
+            "totalCount": 22
+          },
+          "createdAt": "2020-10-07T19:33:47Z",
+          "labels": {
+            "nodes": [
+              {
+                "color": "0052cc",
+                "description": "The issues /PR that are big changes on the roadmap",
+                "name": "Roadmap"
+              },
+              {
+                "color": "a9db3f",
+                "description": "Webserver related Issues",
+                "name": "area:webserver"
+              },
+              {
+                "color": "5319e7",
+                "description": "Feature Requests",
+                "name": "kind:feature"
+              },
+              {
+                "color": "1d76db",
+                "description": "Related to UI/UX. For Frontend Developers.",
+                "name": "area:UI"
+              },
+              {
+                "color": "1d76db",
+                "description": "Modern Web Application",
+                "name": "AIP-38"
+              }
+            ],
+            "totalCount": 5
+          },
+          "number": 11334,
+          "reactions": {
+            "nodes": [
+              {
+                "content": "ROCKET",
+                "createdAt": "2020-10-07T19:57:34Z",
+                "user": {
+                  "login": "madison-ookla"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2020-10-08T02:44:52Z",
+                "user": {
+                  "login": "monikermaharaj"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2020-10-09T08:14:04Z",
+                "user": {
+                  "login": "RosterIn"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2020-10-12T21:43:45Z",
+                "user": {
+                  "login": "prakshalj0512"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2020-11-11T19:44:47Z",
+                "user": {
+                  "login": "fhoda"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2020-11-18T15:54:44Z",
+                "user": {
+                  "login": "sabvinc"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2020-11-25T14:29:13Z",
+                "user": {
+                  "login": "dh4rm4"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2020-12-15T17:17:29Z",
+                "user": {
+                  "login": "bhaveshraheja"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2020-12-23T18:24:39Z",
+                "user": {
+                  "login": "novikovaTanya"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-01-14T08:50:51Z",
+                "user": {
+                  "login": "RPHdejongh"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-02-01T19:27:29Z",
+                "user": {
+                  "login": "jakawell"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-02-11T19:21:35Z",
+                "user": {
+                  "login": "justinb100"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-02-24T17:05:18Z",
+                "user": {
+                  "login": "TColl"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-02-25T20:32:25Z",
+                "user": {
+                  "login": "MattFanto"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-03-12T09:57:49Z",
+                "user": {
+                  "login": "jakubgs"
+                }
+              },
+              {
+                "content": "ROCKET",
+                "createdAt": "2021-03-12T09:57:50Z",
+                "user": {
+                  "login": "jakubgs"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2021-04-22T23:03:01Z",
+                "user": {
+                  "login": "cvargas-xbrein"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-06-08T17:43:56Z",
+                "user": {
+                  "login": "gr4nada"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-06-23T03:30:48Z",
+                "user": {
+                  "login": "morristai"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-07-18T12:32:36Z",
+                "user": {
+                  "login": "ohad-m"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-08-26T00:01:04Z",
+                "user": {
+                  "login": "BastiQ"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-09-14T14:42:27Z",
+                "user": {
+                  "login": "ColinMaudry"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-09-21T17:50:55Z",
+                "user": {
+                  "login": "jsu"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2021-09-21T17:50:56Z",
+                "user": {
+                  "login": "jsu"
+                }
+              },
+              {
+                "content": "ROCKET",
+                "createdAt": "2021-09-21T17:50:56Z",
+                "user": {
+                  "login": "jsu"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-09-27T13:17:37Z",
+                "user": {
+                  "login": "rafaelmarino"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-10-26T10:16:37Z",
+                "user": {
+                  "login": "udaygreddy"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-11-02T06:58:16Z",
+                "user": {
+                  "login": "gymondo-bi"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2021-11-02T06:58:17Z",
+                "user": {
+                  "login": "gymondo-bi"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2021-11-03T09:01:37Z",
+                "user": {
+                  "login": "AnastasiyaIvanovaNovade"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-11-05T12:40:47Z",
+                "user": {
+                  "login": "rodrigoddc"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2021-11-05T12:40:51Z",
+                "user": {
+                  "login": "rodrigoddc"
+                }
+              },
+              {
+                "content": "ROCKET",
+                "createdAt": "2021-11-05T12:40:53Z",
+                "user": {
+                  "login": "rodrigoddc"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-11-09T20:10:10Z",
+                "user": {
+                  "login": "PApostol"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-12-03T08:17:41Z",
+                "user": {
+                  "login": "ClimbsRocks"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2021-12-03T08:17:43Z",
+                "user": {
+                  "login": "ClimbsRocks"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-12-22T22:35:14Z",
+                "user": {
+                  "login": "almogtavor"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2021-12-27T16:22:39Z",
+                "user": {
+                  "login": "kryptonite0"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-12-28T19:47:24Z",
+                "user": {
+                  "login": "jeancmsantana"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2021-12-28T19:47:25Z",
+                "user": {
+                  "login": "jeancmsantana"
+                }
+              },
+              {
+                "content": "ROCKET",
+                "createdAt": "2021-12-28T19:47:26Z",
+                "user": {
+                  "login": "jeancmsantana"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-12-28T19:47:32Z",
+                "user": {
+                  "login": "btsperes"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2021-12-28T19:47:33Z",
+                "user": {
+                  "login": "btsperes"
+                }
+              },
+              {
+                "content": "ROCKET",
+                "createdAt": "2021-12-28T19:47:34Z",
+                "user": {
+                  "login": "btsperes"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2021-12-31T09:53:27Z",
+                "user": {
+                  "login": "rafalh"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2022-01-19T23:52:14Z",
+                "user": {
+                  "login": "jpcassil"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2022-01-25T18:13:45Z",
+                "user": {
+                  "login": "KillianGDK-FDTI"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2022-01-31T13:53:35Z",
+                "user": {
+                  "login": "fbardos"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2022-02-27T16:03:32Z",
+                "user": {
+                  "login": "raphaelauv"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2022-03-01T14:42:55Z",
+                "user": {
+                  "login": "cah-jackson-gilman"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2022-03-08T14:23:45Z",
+                "user": {
+                  "login": "sdebruyn"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2022-03-08T14:23:49Z",
+                "user": {
+                  "login": "sdebruyn"
+                }
+              },
+              {
+                "content": "ROCKET",
+                "createdAt": "2022-03-08T14:23:50Z",
+                "user": {
+                  "login": "sdebruyn"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2022-04-18T16:30:53Z",
+                "user": {
+                  "login": "hrkeni"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2022-04-27T05:47:00Z",
+                "user": {
+                  "login": "MrPanchoso"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2022-07-01T15:54:50Z",
+                "user": {
+                  "login": "daczarne"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2022-07-01T15:54:51Z",
+                "user": {
+                  "login": "daczarne"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2022-08-01T09:56:52Z",
+                "user": {
+                  "login": "MehulPatel-DAS42"
+                }
+              },
+              {
+                "content": "ROCKET",
+                "createdAt": "2022-08-01T09:56:53Z",
+                "user": {
+                  "login": "MehulPatel-DAS42"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2022-08-02T21:59:44Z",
+                "user": {
+                  "login": "MartinUQ"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2022-08-02T21:59:44Z",
+                "user": {
+                  "login": "MartinUQ"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2022-08-30T17:02:03Z",
+                "user": {
+                  "login": "TColl"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2022-09-09T15:28:06Z",
+                "user": {
+                  "login": "bgrinsted"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2022-09-09T15:28:08Z",
+                "user": {
+                  "login": "bgrinsted"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2022-10-02T02:23:09Z",
+                "user": {
+                  "login": "NFeruch"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2022-10-02T02:23:10Z",
+                "user": {
+                  "login": "NFeruch"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2022-10-04T19:52:25Z",
+                "user": {
+                  "login": "vasiliy0s"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2022-10-12T14:33:38Z",
+                "user": {
+                  "login": "dianawingerfacet"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2022-12-06T22:08:50Z",
+                "user": {
+                  "login": "ufo108"
+                }
+              },
+              {
+                "content": "ROCKET",
+                "createdAt": "2022-12-12T12:20:26Z",
+                "user": {
+                  "login": "Atlaoui"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2022-12-12T12:20:29Z",
+                "user": {
+                  "login": "Atlaoui"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2022-12-12T12:21:06Z",
+                "user": {
+                  "login": "Atlaoui"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-01-04T17:46:54Z",
+                "user": {
+                  "login": "tj-1061"
+                }
+              },
+              {
+                "content": "ROCKET",
+                "createdAt": "2023-01-04T17:46:56Z",
+                "user": {
+                  "login": "tj-1061"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-01-18T21:26:17Z",
+                "user": {
+                  "login": "PabloCaSan"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-01-21T16:31:29Z",
+                "user": {
+                  "login": "alionar"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2023-01-22T02:07:19Z",
+                "user": {
+                  "login": "rawwar"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2023-01-25T21:18:58Z",
+                "user": {
+                  "login": "struktured"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-01-28T10:46:24Z",
+                "user": {
+                  "login": "fr-tamagawa"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-02-04T15:17:31Z",
+                "user": {
+                  "login": "KrasnovidKE"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-02-04T15:18:56Z",
+                "user": {
+                  "login": "entr0x"
+                }
+              },
+              {
+                "content": "ROCKET",
+                "createdAt": "2023-02-07T17:48:17Z",
+                "user": {
+                  "login": "danielpazeto"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2023-02-07T17:48:20Z",
+                "user": {
+                  "login": "danielpazeto"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-02-07T17:48:22Z",
+                "user": {
+                  "login": "danielpazeto"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2023-02-15T17:01:14Z",
+                "user": {
+                  "login": "mkopal"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-03-06T12:24:22Z",
+                "user": {
+                  "login": "septcanards"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-03-29T18:54:33Z",
+                "user": {
+                  "login": "odedl-orca"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-04-06T01:22:31Z",
+                "user": {
+                  "login": "williamszk"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-04-10T21:47:51Z",
+                "user": {
+                  "login": "Manoj-nathwani"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-04-17T14:09:27Z",
+                "user": {
+                  "login": "gyandeeps"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-05-07T15:09:54Z",
+                "user": {
+                  "login": "diligent176"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-05-11T20:47:36Z",
+                "user": {
+                  "login": "shahar1"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2023-06-09T07:14:57Z",
+                "user": {
+                  "login": "FredrikBakken"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-06-13T05:21:30Z",
+                "user": {
+                  "login": "vitaly-zdanevich"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-06-21T14:45:32Z",
+                "user": {
+                  "login": "ThePsyjo"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-07-03T06:17:01Z",
+                "user": {
+                  "login": "InonS"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-07-21T23:00:34Z",
+                "user": {
+                  "login": "IrakliJani"
+                }
+              },
+              {
+                "content": "THUMBS_UP",
+                "createdAt": "2023-08-08T07:26:08Z",
+                "user": {
+                  "login": "djpirra"
+                }
+              },
+              {
+                "content": "HEART",
+                "createdAt": "2023-08-08T07:26:10Z",
+                "user": {
+                  "login": "djpirra"
+                }
+              },
+              {
+                "content": "ROCKET",
+                "createdAt": "2023-08-08T07:26:12Z",
+                "user": {
+                  "login": "djpirra"
+                }
+              }
+            ],
+            "totalCount": 187
+          },
+          "state": "CLOSED",
+          "title": "Add dark mode to Airflow UI",
+          "updatedAt": "2025-04-15T20:00:48Z",
+          "url": "https://github.com/apache/airflow/issues/11334"
+        }
+      ],
+      "pageInfo": {
+        "endCursor": "Y3Vyc29yOjE=",
+        "hasNextPage": false
+      }
+    }
+  }
+}
