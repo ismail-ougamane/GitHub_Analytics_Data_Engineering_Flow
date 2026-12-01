@@ -603,7 +603,46 @@ def test_the_connection_field_names_match_the_api() -> None:
     )
 
 
-def test_the_progress_wrapper_delegates_every_client_method() -> None:
+def test_a_failing_batch_is_split_in_half_not_fatal() -> None:
+    """A live batch failed with RESOURCE_LIMITS_EXCEEDED although 20 aliases
+    measure fine on their own — the trigger depends on the items' contents.
+
+    Halving converges quickly and keeps the load alive; failing the whole
+    six-hour run over one heavy page is the wrong trade. A single item that still
+    fails is a genuine error and must raise.
+    """
+
+    import pytest as _pytest
+    from github_graphql.client import GitHubGraphQLClient
+
+    client = GitHubGraphQLClient(token="x", min_interval=0.0, sleep=lambda _s: None)
+    sizes: list[int] = []
+
+    def fake_request(query, variables, label):
+        # Count aliases in the query and fail when the batch is > 1.
+        aliases = query.count("issueOrPullRequest(number:")
+        sizes.append(aliases)
+        if aliases > 1:
+            return {"errors": [{"type": "RESOURCE_LIMITS_EXCEEDED"}], "data": None}
+        return {
+            "data": {
+                "rateLimit": {"cost": 1},
+                "repository": {"i0": {"comments": {"nodes": [], "totalCount": 0}}},
+            }
+        }
+
+    client._request = fake_request  # type: ignore[method-assign]
+    result = client.batched_comments("apache/airflow", {1: (5, None), 2: (5, None)})
+    assert set(result) == {1, 2}, "both items must still be answered after the split"
+    assert max(sizes) == 2 and sizes.count(1) == 2, sizes
+
+    # A single item that fails must raise rather than loop or return empty.
+    def always_fail(query, variables, label):
+        return {"errors": [{"type": "RESOURCE_LIMITS_EXCEEDED"}], "data": None}
+
+    client._request = always_fail  # type: ignore[method-assign]
+    with _pytest.raises(RuntimeError, match="single-item batch"):
+        client.batched_comments("apache/airflow", {1: (5, None)})
     """`run.py`'s wrapper must expose everything the source may call.
 
     Twice a new client method broke the full load only at runtime:

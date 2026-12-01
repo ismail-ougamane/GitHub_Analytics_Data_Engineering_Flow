@@ -343,7 +343,24 @@ class GitHubGraphQLClient:
         )
         payload = self._request(query, {"owner": owner, "name": name}, label="fanout")
         if payload.get("errors"):
-            raise RuntimeError(f"GitHub GraphQL returned errors: {payload['errors']}")
+            # RESOURCE_LIMITS_EXCEEDED depends on what the *items* contain, not
+            # only on how many aliases there are: the same 20-alias query measures
+            # fine (1.2 s, cost 1), yet a live batch failed. Degrade by halving
+            # instead of failing the whole load — recursion converges in a few
+            # steps, and a single-item batch that still fails is a real error.
+            if len(numbers) > 1:
+                midpoint = len(numbers) // 2
+                left = self.batched_comments(
+                    repo_slug, {n: requests[n] for n in numbers[:midpoint]}
+                )
+                right = self.batched_comments(
+                    repo_slug, {n: requests[n] for n in numbers[midpoint:]}
+                )
+                return {**left, **right}
+            raise RuntimeError(
+                f"GitHub GraphQL returned errors for a single-item batch: "
+                f"{payload['errors'][:2]}"
+            )
         repository = (payload.get("data") or {}).get("repository") or {}
         for index, number in enumerate(numbers):
             connection = ((repository.get(f"i{index}") or {}).get("comments")) or {}
